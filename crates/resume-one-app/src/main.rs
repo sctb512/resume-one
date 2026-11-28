@@ -1193,69 +1193,18 @@ impl ResumeOne {
         cx.notify();
     }
 
-    fn sample_actions(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = chrome::Palette::new(self.shell_style());
-        let mut actions = div()
-            .id("sample-actions")
-            .debug_selector(|| "sample-actions".into())
+    fn sample_hint(&self) -> impl IntoElement {
+        let palette = chrome::Palette::new(self.shell_style());
+        div()
             .absolute()
             .left_0()
             .right_0()
             .top_0()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_center()
-            .gap_2()
             .px_3()
+            .text_center()
             .text_size(px(11.))
-            .child(
-                div()
-                    .text_color(color(p.muted))
-                    .child(tr("试改示例，或开始自己的简历")),
-            );
-        for (id, caption) in [
-            ("sample-new", tr("新建简历")),
-            ("sample-open", tr("打开 JSON…")),
-        ] {
-            actions = actions.child(
-                div()
-                    .id(id)
-                    .debug_selector(move || id.into())
-                    .tab_index(0)
-                    .tab_stop(true)
-                    .cursor_pointer()
-                    .px_2()
-                    .h(px(22.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(5.))
-                    .border_1()
-                    .border_color(color(p.line))
-                    .text_color(color(p.ink))
-                    .hover(|row| row.bg(color(p.soft)))
-                    .focus(|row| row.bg(color(p.soft)))
-                    .child(caption)
-                    .on_click(
-                        cx.listener(move |this, _, window, cx| this.sample_action(id, window, cx)),
-                    )
-                    .on_key_down(cx.listener(move |this, event, window, cx| {
-                        if chrome::activation_key(event) {
-                            cx.stop_propagation();
-                            this.sample_action(id, window, cx);
-                        }
-                    })),
-            );
-        }
-        actions
-    }
-
-    fn sample_action(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if id == "sample-new" {
-            self.new_resume(&files::NewResume, window, cx);
-        } else {
-            self.open_file(&files::OpenFile, window, cx);
-        }
+            .text_color(color(palette.muted))
+            .child(tr("试改示例，或通过右上角「打开」开始自己的简历"))
     }
 }
 
@@ -1535,7 +1484,7 @@ impl Render for ResumeOne {
                                                 .editor
                                                 .as_ref()
                                                 .is_none_or(|editor| !editor.buffer.is_dirty()),
-                                        |surface| surface.child(self.sample_actions(cx)),
+                                        |surface| surface.child(self.sample_hint()),
                                     )
                                     .when(!show_original, |surface| {
                                         surface.children(self.removal_toast(cx).map(|notice| {

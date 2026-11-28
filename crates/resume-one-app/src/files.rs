@@ -42,8 +42,7 @@ pub(super) struct FileUi {
     pub selected: usize,
     pub scroll: UniformListScrollHandle,
     pub recent_scroll: UniformListScrollHandle,
-    pub actions_only: bool,
-    pub anchor_right: bool,
+    pub open_actions: bool,
 }
 
 fn register_bindings(cx: &mut App) {
@@ -622,8 +621,7 @@ impl ResumeOne {
     fn show_file_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.files.open = true;
         let recent = self.recent_file_candidates();
-        self.files.actions_only = self.model.folder.is_none() && recent.is_empty();
-        self.files.anchor_right = false;
+        self.files.open_actions = false;
         let folder_selected = self.model.folder.as_ref().and_then(|folder| {
             folder
                 .files
@@ -658,7 +656,7 @@ impl ResumeOne {
             return;
         }
         self.close_drawer();
-        if self.files.open && !self.files.anchor_right {
+        if self.files.open && !self.files.open_actions {
             self.dismiss_files(&DismissFiles, window, cx);
         } else {
             self.show_file_switcher(window, cx);
@@ -670,12 +668,11 @@ impl ResumeOne {
             return;
         }
         self.close_drawer();
-        if self.files.open && self.files.anchor_right {
+        if self.files.open && self.files.open_actions {
             self.files.open = false;
         } else {
             self.files.open = true;
-            self.files.actions_only = true;
-            self.files.anchor_right = true;
+            self.files.open_actions = true;
             self.files.selected = 0;
             window.focus(&self.focus);
         }
@@ -693,7 +690,7 @@ impl ResumeOne {
     }
 
     pub(super) fn next_file(&mut self, _: &NextFile, _: &mut Window, cx: &mut Context<Self>) {
-        let count = if self.files.actions_only {
+        let count = if self.files.open_actions {
             3 + usize::from(self.updates.installation.is_some())
         } else {
             self.model
@@ -728,7 +725,7 @@ impl ResumeOne {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.files.open && self.files.actions_only {
+        if self.files.open && self.files.open_actions {
             match self.files.selected {
                 3 if self.updates.installation.is_some() => {
                     self.check_updates(&CheckUpdates, window, cx)
@@ -774,19 +771,19 @@ impl ResumeOne {
 
     pub(super) fn file_switcher(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = &self.model.selected_style().colors;
-        let shortcut = if cfg!(target_os = "macos") {
-            "⌘"
+        let (shortcut, shift_shortcut) = if cfg!(target_os = "macos") {
+            ("⌘", "⌘⇧")
         } else {
-            "Ctrl+"
+            ("Ctrl+", "Ctrl+Shift+")
         };
         let mut menu = div()
             .id("file-switcher")
             .debug_selector(|| "file-switcher".to_string())
             .absolute()
             .top(px(crate::chrome::TOOLBAR_HEIGHT))
-            .when(self.files.anchor_right, |menu| menu.right(px(24.0)))
-            .when(!self.files.anchor_right, |menu| menu.left(px(160.0)))
-            .w(px(if self.files.actions_only {
+            .when(self.files.open_actions, |menu| menu.right(px(24.0)))
+            .when(!self.files.open_actions, |menu| menu.left(px(160.0)))
+            .w(px(if self.files.open_actions {
                 260.0
             } else {
                 360.0
@@ -814,93 +811,87 @@ impl ResumeOne {
                         this.dismiss_files(&DismissFiles, window, cx);
                     }
                 }),
-            )
-            .child(
-                div()
-                    .id("open-json")
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .when(self.files.actions_only && self.files.selected == 0, |row| {
-                        row.bg(color(colors.canvas))
-                    })
-                    .hover(|row| row.bg(color(colors.canvas)))
-                    .flex()
-                    .justify_between()
-                    .child(tr("打开 JSON…"))
-                    .child(format!("{shortcut}O"))
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.open_file(&OpenFile, window, cx)),
-                    ),
-            )
-            .child(
-                div()
-                    .id("open-directory")
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .when(self.files.actions_only && self.files.selected == 1, |row| {
-                        row.bg(color(colors.canvas))
-                    })
-                    .hover(|row| row.bg(color(colors.canvas)))
-                    .flex()
-                    .justify_between()
-                    .child(tr("打开目录…"))
-                    .child(format!("{shortcut}⇧O"))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.open_directory(&OpenDirectory, window, cx)
-                    })),
-            )
-            .child(
-                div()
-                    .id("new-resume")
-                    .debug_selector(|| "new-resume".into())
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .when(self.files.actions_only && self.files.selected == 2, |row| {
-                        row.bg(color(colors.canvas))
-                    })
-                    .hover(|row| row.bg(color(colors.canvas)))
-                    .flex()
-                    .justify_between()
-                    .child(tr("新建简历"))
-                    .child(format!("{shortcut}N"))
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.new_resume(&NewResume, window, cx)),
-                    ),
             );
-        if self.updates.installation.is_some() {
-            menu = menu.child(
-                div()
-                    .id("check-updates")
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .when(self.files.actions_only && self.files.selected == 3, |row| {
-                        row.bg(color(colors.canvas))
-                    })
-                    .hover(|row| row.bg(color(colors.canvas)))
-                    .child(self.updates.label())
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.check_updates(&CheckUpdates, window, cx)
-                    })),
-            );
+        if self.files.open_actions {
+            return menu
+                .child(
+                    div()
+                        .id("open-json")
+                        .debug_selector(|| "open-json".into())
+                        .px_3()
+                        .py_2()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .when(self.files.selected == 0, |row| row.bg(color(colors.canvas)))
+                        .hover(|row| row.bg(color(colors.canvas)))
+                        .flex()
+                        .justify_between()
+                        .child(tr("打开 JSON…"))
+                        .child(format!("{shortcut}O"))
+                        .on_click(
+                            cx.listener(|this, _, window, cx| {
+                                this.open_file(&OpenFile, window, cx)
+                            }),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("open-directory")
+                        .debug_selector(|| "open-directory".into())
+                        .px_3()
+                        .py_2()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .when(self.files.selected == 1, |row| row.bg(color(colors.canvas)))
+                        .hover(|row| row.bg(color(colors.canvas)))
+                        .flex()
+                        .justify_between()
+                        .child(tr("打开目录…"))
+                        .child(format!("{shift_shortcut}O"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_directory(&OpenDirectory, window, cx)
+                        })),
+                )
+                .child(
+                    div()
+                        .id("new-resume")
+                        .debug_selector(|| "new-resume".into())
+                        .px_3()
+                        .py_2()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .when(self.files.selected == 2, |row| row.bg(color(colors.canvas)))
+                        .hover(|row| row.bg(color(colors.canvas)))
+                        .flex()
+                        .justify_between()
+                        .child(tr("新建简历"))
+                        .child(format!("{shortcut}N"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.new_resume(&NewResume, window, cx)
+                        })),
+                )
+                .when(self.updates.installation.is_some(), |menu| {
+                    menu.child(
+                        div()
+                            .id("check-updates")
+                            .px_3()
+                            .py_2()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .when(self.files.selected == 3, |row| row.bg(color(colors.canvas)))
+                            .hover(|row| row.bg(color(colors.canvas)))
+                            .child(self.updates.label())
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.check_updates(&CheckUpdates, window, cx)
+                            })),
+                    )
+                });
         }
-        if let Some(folder) = &self.model.folder
-            && !self.files.actions_only
-        {
+        if let Some(folder) = &self.model.folder {
             menu = menu.child(
                 div()
-                    .mt_2()
-                    .pt_2()
                     .px_3()
-                    .border_t_1()
-                    .border_color(color(colors.border))
+                    .py_2()
                     .flex()
                     .items_center()
                     .gap_2()
@@ -998,14 +989,27 @@ impl ResumeOne {
             .as_ref()
             .map_or(0, |folder| folder.files.len());
         let recent = self.recent_file_candidates();
-        if !self.files.actions_only && !recent.is_empty() {
+        if self.model.folder.is_none() && recent.is_empty() {
             menu = menu.child(
                 div()
-                    .mt_2()
+                    .debug_selector(|| "empty-file-switcher".into())
+                    .px_3()
+                    .py_3()
+                    .text_color(color(colors.muted))
+                    .child(tr("暂无最近文件。可通过右上角「打开」选择文件或目录。")),
+            );
+        }
+        if !recent.is_empty() {
+            menu = menu.child(
+                div()
+                    .when(self.model.folder.is_some(), |heading| {
+                        heading
+                            .mt_2()
+                            .border_t_1()
+                            .border_color(color(colors.border))
+                    })
                     .pt_2()
                     .px_3()
-                    .border_t_1()
-                    .border_color(color(colors.border))
                     .text_size(px(11.0))
                     .text_color(color(colors.muted))
                     .child(tr("最近打开")),

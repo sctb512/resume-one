@@ -2,7 +2,7 @@
 
 **English** · [简体中文](./user-manual.zh-CN.md)
 
-Resume One edits local JSON Resume files. [Download a preview release](https://github.com/sctb512/resume-one/releases), extract the complete ZIP, and open Resume One. The application opens a sample résumé in Preview. Choose **New Résumé** to start from an empty `basics` object, **Open JSON** to edit a file, or **Open Folder** to switch among its JSON files. The sample becomes an unsaved document only after you make an edit.
+Resume One edits local JSON Resume files. [Download a preview release](https://github.com/sctb512/resume-one/releases), extract the complete ZIP, and open Resume One. The application opens a sample résumé in Preview. From **Open** in the upper right, choose **New Résumé** to start from an empty `basics` object, **Open JSON** to edit a file, or **Open Folder** to browse its JSON files. The sample becomes an unsaved document only after you make an edit.
 
 ## Open, save, and recover
 

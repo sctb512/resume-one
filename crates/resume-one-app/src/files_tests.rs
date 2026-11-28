@@ -267,6 +267,8 @@ fn folder_candidates_precede_other_recent_files_without_duplicates(cx: &mut Test
     assert!(cx.debug_bounds("file-0").is_some());
     assert!(cx.debug_bounds("recent-file-0").is_some());
     assert!(cx.debug_bounds("recent-file-1").is_none());
+    assert!(cx.debug_bounds("open-json").is_none());
+    assert!(cx.debug_bounds("open-directory").is_none());
     cx.simulate_keystrokes("down enter");
     cx.run_until_parked();
     cx.update(|_, cx| {
@@ -410,24 +412,23 @@ fn invalid_file_opens_for_repair_and_saves_only_after_becoming_valid(cx: &mut Te
 }
 
 #[gpui::test]
-fn file_trigger_and_open_button_toggle_their_own_menu(cx: &mut TestAppContext) {
-    let directory = tempfile::tempdir().unwrap();
-    let model = AppModel::load(Some(directory.path())).unwrap();
+fn file_switcher_has_no_open_commands_even_without_files(cx: &mut TestAppContext) {
+    let model = AppModel::load(None).unwrap();
     let (view, cx) = cx.add_window_view(|_, cx| ResumeOne::new(model, cx));
     cx.update(|window, _| window.refresh());
     click_center(cx, "current-file");
+    assert!(cx.debug_bounds("empty-file-switcher").is_some());
+    assert!(cx.debug_bounds("open-json").is_none());
+    assert!(cx.debug_bounds("open-directory").is_none());
+    assert!(cx.debug_bounds("new-resume").is_none());
+    click_center(cx, "current-file");
     cx.update(|_, cx| assert!(!view.read(cx).files.open));
     click_center(cx, "current-file");
-    cx.update(|_, cx| {
-        assert!(view.read(cx).files.open);
-        assert!(!view.read(cx).files.anchor_right);
-    });
     click_center(cx, "open-menu");
-    cx.update(|_, cx| {
-        assert!(view.read(cx).files.open);
-        assert!(view.read(cx).files.anchor_right);
-        assert!(view.read(cx).files.actions_only);
-    });
+    assert!(cx.debug_bounds("open-json").is_some());
+    assert!(cx.debug_bounds("open-directory").is_some());
+    assert!(cx.debug_bounds("new-resume").is_some());
+    cx.update(|_, cx| assert!(view.read(cx).files.open_actions));
     click_center(cx, "open-menu");
     cx.update(|_, cx| assert!(!view.read(cx).files.open));
 }

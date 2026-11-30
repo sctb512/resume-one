@@ -473,6 +473,15 @@ impl ResumeOne {
 }
 
 impl OriginalPreviewState {
+    pub(super) fn dismiss_edit_outside(&self, position: gpui::Point<gpui::Pixels>) {
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        if let Some(desktop) = self.desktop.as_ref().filter(|_| self.ready) {
+            desktop.dismiss_edit_outside(position);
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        let _ = position;
+    }
+
     pub(super) fn jump_to(&mut self, section: &str, index: Option<usize>) {
         self.reading_target = Some((section.into(), index));
         #[cfg(any(target_os = "macos", target_os = "windows"))]

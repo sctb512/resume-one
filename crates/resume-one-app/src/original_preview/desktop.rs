@@ -3,7 +3,7 @@ use std::{cell::Cell, rc::Rc};
 
 use futures_channel::mpsc;
 use futures_channel::oneshot;
-use gpui::{App, Bounds, IntoElement, Pixels, Window, canvas, prelude::*};
+use gpui::{App, Bounds, IntoElement, Pixels, Point, Window, canvas, prelude::*};
 use wry::{
     NewWindowResponse, Rect, WebView, WebViewBuilder, dpi::LogicalPosition, dpi::LogicalSize,
 };
@@ -71,6 +71,17 @@ impl Desktop {
 
     pub(super) fn is_visible(&self) -> bool {
         self.visible.get()
+    }
+
+    pub(super) fn dismiss_edit_outside(&self, position: Point<Pixels>) {
+        if self.is_visible()
+            && self
+                .bounds
+                .get()
+                .is_some_and(|bounds| !bounds.contains(&position))
+        {
+            let _ = self.evaluate("jianliDismissEdit()");
+        }
     }
 
     pub(super) fn snapshot(&self) -> oneshot::Receiver<gpui::Image> {

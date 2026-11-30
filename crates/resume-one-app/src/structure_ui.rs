@@ -312,7 +312,7 @@ impl ResumeOne {
         }
         if let Some((section, index)) = open_after {
             cx.defer_in(window, move |this, window, cx| {
-                this.open_pinned_inline(&section, index, window, cx);
+                this.open_inline(&section, index, window, cx);
                 this.focus_inline_first(window, cx);
                 cx.notify();
             });

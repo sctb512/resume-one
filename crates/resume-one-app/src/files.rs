@@ -282,7 +282,7 @@ impl ResumeOne {
         self.source_mode = false;
         self.begin_mode_transition();
         window.set_window_title(tr("未命名简历 — Resume One · 简里"));
-        self.open_pinned_inline("basics", None, window, cx);
+        self.open_inline("basics", None, window, cx);
         self.focus_inline_first(window, cx);
         cx.notify();
     }

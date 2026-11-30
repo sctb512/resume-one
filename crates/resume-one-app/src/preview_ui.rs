@@ -420,7 +420,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_small_move_after_scrolling_rearms_the_same_module_blank_without_leaving_it(
+    fn a_small_move_after_scrolling_rearms_remove_control_without_opening_the_form(
         cx: &mut TestAppContext,
     ) {
         cx.update(gpui_component::init);
@@ -446,15 +446,18 @@ mod tests {
         cx.run_until_parked();
         cx.update(|_, cx| assert!(view.read(cx).inline.form.is_none()));
         cx.simulate_mouse_move(blank + point(px(1.), px(0.)), None, Modifiers::none());
-        executor.advance_clock(std::time::Duration::from_millis(140));
+        executor.advance_clock(std::time::Duration::from_millis(160));
         cx.run_until_parked();
-        cx.update(|_, cx| assert!(view.read(cx).inline_matches("work", Some(0))));
+        cx.update(|_, cx| {
+            let app = view.read(cx);
+            assert!(app.inline.form.is_none());
+            assert!(app.control_hovered("remove-preview-work-Some(0)-0"));
+        });
     }
 
     #[gpui::test]
-    fn rich_item_padding_remains_an_editable_module_hover_target(cx: &mut TestAppContext) {
+    fn rich_item_padding_is_clickable(cx: &mut TestAppContext) {
         cx.update(gpui_component::init);
-        let executor = cx.executor();
         for kind in ["cards", "timeline"] {
             let mut model = AppModel::load(None).unwrap();
             model.document =
@@ -478,23 +481,25 @@ mod tests {
             let ink = cx.debug_bounds("preview-ink-work-Some(0)-0-0").unwrap();
             let blank = point(block.left() + px(2.), block.center().y);
             assert!(!ink.contains(&blank));
-            cx.simulate_mouse_move(blank, None, Modifiers::none());
-            executor.advance_clock(std::time::Duration::from_millis(140));
+            cx.simulate_click(blank, Modifiers::none());
             cx.run_until_parked();
             cx.update(|_, cx| assert!(view.read(cx).inline_matches("work", Some(0)), "{kind}"));
         }
     }
 
     #[gpui::test]
-    fn module_blank_space_opens_after_one_dwell_without_modifying_content(cx: &mut TestAppContext) {
+    fn blank_module_space_requires_click_and_clicking_outside_only_dismisses(
+        cx: &mut TestAppContext,
+    ) {
         cx.update(gpui_component::init);
         let executor = cx.executor();
         let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("module-hover.json");
+        let path = root.path().join("module-click.json");
         let source = br#"{"basics":{"name":"A"},"work":[{"name":"Short"}]}"#;
         std::fs::write(&path, source).unwrap();
         let (view, cx) =
             cx.add_window_view(|_, cx| ResumeOne::new(AppModel::load(Some(&path)).unwrap(), cx));
+        cx.simulate_resize(gpui::size(px(1440.), px(1000.)));
         cx.update(|window, _| window.refresh());
         let row = cx.debug_bounds("preview-hit-work-Some(0)-0").unwrap();
         let ink = cx.debug_bounds("preview-ink-work-Some(0)-0-0").unwrap();
@@ -503,11 +508,10 @@ mod tests {
         let paper = cx.debug_bounds("resume-paper").unwrap();
         let panel = cx.debug_bounds("module-panel").unwrap();
         cx.simulate_mouse_move(blank, None, Modifiers::none());
-        executor.advance_clock(std::time::Duration::from_millis(139));
+        executor.advance_clock(std::time::Duration::from_millis(1000));
         cx.run_until_parked();
         cx.update(|_, cx| assert!(view.read(cx).inline.form.is_none()));
-        executor.advance_clock(std::time::Duration::from_millis(1));
-        cx.run_until_parked();
+        cx.simulate_click(blank, Modifiers::none());
         cx.update(|_, cx| assert!(view.read(cx).inline_matches("work", Some(0))));
         assert_eq!(paper, cx.debug_bounds("resume-paper").unwrap());
         assert_eq!(panel, cx.debug_bounds("module-panel").unwrap());
@@ -518,72 +522,36 @@ mod tests {
         let outside = point(paper.left() + px(3.), form.top() + px(20.));
         assert!(!form.contains(&outside));
         cx.simulate_mouse_move(outside, None, Modifiers::none());
-        executor.advance_clock(std::time::Duration::from_millis(60));
-        cx.update(|window, _| window.refresh());
+        cx.update(|_, cx| assert!(view.read(cx).inline_matches("work", Some(0))));
+        cx.simulate_click(outside, Modifiers::none());
         cx.update(|_, cx| {
-            assert!(
-                view.read(cx).inline.form.is_some(),
-                "the form fades instead of abruptly unmounting"
-            )
+            let app = view.read(cx);
+            assert!(app.inline.form.is_none());
+            assert!(app.inline_layer_target(true).is_some());
         });
-        executor.advance_clock(std::time::Duration::from_millis(60));
+        executor.advance_clock(std::time::Duration::from_millis(120));
         cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
+        cx.update(|_, cx| assert!(view.read(cx).inline_layer_target(true).is_none()));
+        cx.simulate_click(blank, Modifiers::none());
+        cx.update(|window, _| window.refresh());
+        let basics = cx.debug_bounds("preview-basics").unwrap();
+        let basics_target = point(basics.center().x, basics.top() + px(4.));
+        assert!(
+            !cx.debug_bounds("inline-form")
+                .unwrap()
+                .contains(&basics_target)
+        );
+        cx.simulate_click(basics_target, Modifiers::none());
         cx.update(|_, cx| assert!(view.read(cx).inline.form.is_none()));
+        cx.simulate_click(basics_target, Modifiers::none());
+        cx.update(|_, cx| assert!(view.read(cx).inline_matches("basics", None)));
         cx.update(|_, cx| assert_eq!(view.read(cx).model.document.source, source));
         assert_eq!(std::fs::read(path).unwrap(), source);
     }
 
     #[gpui::test]
-    fn moving_between_module_text_and_blank_keeps_the_original_dwell(cx: &mut TestAppContext) {
+    fn basic_info_empty_items_and_both_sidebar_lanes_accept_blank_click(cx: &mut TestAppContext) {
         cx.update(gpui_component::init);
-        let executor = cx.executor();
-        let (view, cx) =
-            cx.add_window_view(|_, cx| ResumeOne::new(AppModel::load(None).unwrap(), cx));
-        cx.update(|window, _| window.refresh());
-        let row = cx.debug_bounds("preview-hit-work-Some(0)-0").unwrap();
-        let ink = cx.debug_bounds("preview-ink-work-Some(0)-0-0").unwrap();
-        let blank = point(row.right() - px(40.), ink.center().y);
-        assert!(!ink.contains(&blank));
-        cx.simulate_mouse_move(ink.center(), None, Modifiers::none());
-        executor.advance_clock(std::time::Duration::from_millis(80));
-        cx.simulate_mouse_move(blank, None, Modifiers::none());
-        executor.advance_clock(std::time::Duration::from_millis(59));
-        cx.run_until_parked();
-        cx.update(|_, cx| assert!(view.read(cx).inline.form.is_none()));
-        executor.advance_clock(std::time::Duration::from_millis(1));
-        cx.run_until_parked();
-        cx.update(|_, cx| assert!(view.read(cx).inline_matches("work", Some(0))));
-    }
-
-    #[gpui::test]
-    fn leaving_module_blank_before_dwell_cancels_and_paper_whitespace_stays_quiet(
-        cx: &mut TestAppContext,
-    ) {
-        cx.update(gpui_component::init);
-        let executor = cx.executor();
-        let (view, cx) =
-            cx.add_window_view(|_, cx| ResumeOne::new(AppModel::load(None).unwrap(), cx));
-        cx.update(|window, _| window.refresh());
-        let row = cx.debug_bounds("preview-hit-work-Some(0)-0").unwrap();
-        let paper = cx.debug_bounds("resume-paper").unwrap();
-        let blank = point(row.right() - px(40.), row.top() + px(4.));
-        cx.simulate_mouse_move(blank, None, Modifiers::none());
-        executor.advance_clock(std::time::Duration::from_millis(80));
-        cx.simulate_mouse_move(
-            point(paper.left() + px(3.), row.top()),
-            None,
-            Modifiers::none(),
-        );
-        executor.advance_clock(std::time::Duration::from_millis(200));
-        cx.run_until_parked();
-        cx.update(|_, cx| assert!(view.read(cx).inline.form.is_none()));
-    }
-
-    #[gpui::test]
-    fn basic_info_empty_items_and_both_sidebar_lanes_accept_blank_hover(cx: &mut TestAppContext) {
-        cx.update(gpui_component::init);
-        let executor = cx.executor();
         for (source, selector, section, index, preset) in [
             (
                 r#"{"basics":{"name":"Ada"}}"#,
@@ -638,12 +606,10 @@ mod tests {
             cx.update(|window, _| window.refresh());
             let block = cx.debug_bounds(selector).unwrap();
             let panel = cx.debug_bounds("module-panel").unwrap();
-            cx.simulate_mouse_move(
+            cx.simulate_click(
                 point(block.right() - px(40.), block.center().y),
-                None,
                 Modifiers::none(),
             );
-            executor.advance_clock(std::time::Duration::from_millis(140));
             cx.run_until_parked();
             cx.update(|_, cx| {
                 assert!(
@@ -1460,11 +1426,6 @@ impl ResumeOne {
                 .flex_none()
                 .bg(color(data.layout.paper))
                 .shadow_md()
-                .when(interactive, |page| {
-                    page.on_hover(cx.listener(move |this, hovering: &bool, window, cx| {
-                        this.paper_hover_changed(page_index, *hovering, window, cx);
-                    }))
-                })
                 .child(
                     div()
                         .absolute()
@@ -1667,9 +1628,12 @@ impl ResumeOne {
                 )
             })
             .when(valid && editable, |hit| {
-                hit.focusable().tab_index(0).key_context("PreviewItem")
+                hit.focusable()
+                    .tab_index(0)
+                    .key_context("PreviewItem")
+                    .cursor_pointer()
             })
-            .on_hover(cx.listener(move |this, hovering: &bool, window, cx| {
+            .on_hover(cx.listener(move |this, hovering: &bool, _, cx| {
                 if let Some(index) = target.index {
                     if *hovering {
                         this.hovered_item = Some((hover_id.clone(), index, region.page));
@@ -1683,12 +1647,6 @@ impl ResumeOne {
                 } else if this.hovered_section.as_ref() == Some(&(hover_id.clone(), region.page)) {
                     this.hovered_section = None;
                 }
-                if *hovering && editable && valid {
-                    this.schedule_inline(&hover_id, target.index, region.page, window, cx);
-                }
-                if !*hovering {
-                    this.inline_region_left(&hover_id, target.index, region.page);
-                }
                 let remove_key = format!(
                     "remove-preview-{}-{:?}-{}",
                     hover_id, target.index, region.page
@@ -1696,34 +1654,25 @@ impl ResumeOne {
                 this.control_hover(&remove_key, *hovering, cx);
                 cx.notify();
             }))
-            .on_mouse_move(
-                cx.listener(move |this, _: &gpui::MouseMoveEvent, window, cx| {
-                    // Scrolling may clear affordances without changing this hit
-                    // element's identity. A small move inside it must re-arm them.
-                    let key = format!(
-                        "remove-preview-{}-{:?}-{}",
-                        move_id, target.index, region.page
-                    );
-                    if !this.control_hovered(&key) {
-                        if let Some(index) = target.index {
-                            this.hovered_item = Some((move_id.clone(), index, region.page));
-                        } else {
-                            this.hovered_section = Some((move_id.clone(), region.page));
-                        }
-                        this.control_hover(&key, true, cx);
+            .on_mouse_move(cx.listener(move |this, _: &gpui::MouseMoveEvent, _, cx| {
+                // Scrolling may clear affordances without changing this hit
+                // element's identity. A small move inside it must re-arm them.
+                let key = format!(
+                    "remove-preview-{}-{:?}-{}",
+                    move_id, target.index, region.page
+                );
+                if !this.control_hovered(&key) {
+                    if let Some(index) = target.index {
+                        this.hovered_item = Some((move_id.clone(), index, region.page));
+                    } else {
+                        this.hovered_section = Some((move_id.clone(), region.page));
                     }
-                    if editable && valid {
-                        // The whole block is a trigger, including text-free space
-                        // and line gaps. Re-arm after scrolling even when there is
-                        // no new hover-enter event; same-target movement preserves
-                        // the original dwell rather than starting another timer.
-                        this.schedule_inline(&move_id, target.index, region.page, window, cx);
-                    }
-                }),
-            )
+                    this.control_hover(&key, true, cx);
+                }
+            }))
             .on_click(cx.listener(move |this, _, window, cx| {
-                if editable && valid {
-                    this.open_pinned_inline(&click_id, target.index, window, cx);
+                if editable && valid && !this.inline.dismissed_on_press {
+                    this.open_inline(&click_id, target.index, window, cx);
                     if let Some(form) = &mut this.inline.form {
                         form.page = Some(region.page);
                     }
@@ -1732,7 +1681,7 @@ impl ResumeOne {
             .on_action(
                 cx.listener(move |this, _: &inline_ui::OpenInline, window, cx| {
                     if editable && valid {
-                        this.open_pinned_inline(&key_id, target.index, window, cx);
+                        this.open_inline(&key_id, target.index, window, cx);
                         if let Some(form) = &mut this.inline.form {
                             form.page = Some(region.page);
                         }
@@ -1754,8 +1703,7 @@ impl ResumeOne {
                         .left(px((ink.left - region.left) * px_per_pt - 3.))
                         .top(px((ink.top - region.top) * px_per_pt))
                         .w(px((ink.width * px_per_pt + 6.).max(8.)))
-                        .h(px((ink.height * px_per_pt).max(8.)))
-                        .cursor_text(),
+                        .h(px((ink.height * px_per_pt).max(8.))),
                 );
             }
         }
@@ -1775,15 +1723,7 @@ impl ResumeOne {
                     .cursor_pointer()
                     .text_color(color(style.colors.seal))
                     .child("−")
-                    .on_hover(cx.listener(|this, hovering: &bool, _, _| {
-                        if *hovering {
-                            this.cancel_inline_candidate();
-                        }
-                    }))
-                    .on_mouse_move(cx.listener(|this, _: &gpui::MouseMoveEvent, _, cx| {
-                        this.cancel_inline_candidate();
-                        cx.stop_propagation();
-                    }))
+                    .on_mouse_move(|_: &gpui::MouseMoveEvent, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         if !this.control_hovered(&remove_key) {

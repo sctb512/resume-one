@@ -1582,7 +1582,7 @@ impl ResumeOne {
         {
             return;
         }
-        self.inline_window_left(window, cx);
+        self.close_inline(window, cx);
         self.clear_inline();
         self.cancel_insertion();
         self.files.open = false;

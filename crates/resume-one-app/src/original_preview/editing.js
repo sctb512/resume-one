@@ -4,7 +4,6 @@ const editHit = document.querySelector("#paper-hit");
 const editTitle = editPanel.querySelector("h2");
 const editFields = editPanel.querySelector(".fields");
 const editError = editPanel.querySelector(".error");
-let editPinned = false;
 const normalize = value => value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
   .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const aliases = Object.fromEntries(Object.entries({
@@ -24,8 +23,8 @@ const aliases = Object.fromEntries(Object.entries({
 const headings = "h1,h2,h3,h4,h5,h6,[role=heading]";
 const entryBlocks = "article,.item,.section-item,.pro-entry,.entry,.detail-item,.skills-item,.list-group-item,tr";
 let editEnabled = false, editTheme = "", editToken = 0, session = 0;
-let regions = [], edited = null, candidate = null, timer, suppressUntil = 0;
-let suppressedTarget = null;
+let regions = [], edited = null;
+let dismissedOnPress = false;
 let pendingJump = null, lastReading = "";
 const pendingFields = new Map();
 
@@ -178,22 +177,19 @@ function flushFields() {
 }
 
 function closeEdit() {
-  clearTimeout(timer);
-  candidate = null;
   if (!edited) return;
+  if (editPanel.contains(document.activeElement)) document.activeElement.blur();
   flushFields();
-  suppressedTarget = targetId(edited);
   edited = null;
-  editPinned = false;
   editPanel.inert = true;
   editPanel.classList.remove("shown");
 }
+window.jianliDismissEdit = closeEdit;
 
-function openEdit(region, point, keyboard = false) {
+function openEdit(region, point) {
   if (!editEnabled || edited) return;
   edited = region.target;
-  editPinned = keyboard;
-  session++;
+  const openedSession = ++session;
   editError.textContent = "";
   editTitle.textContent = edited.title + (edited.index === null ? "" : " · " + (edited.index + 1));
   editFields.replaceChildren();
@@ -221,16 +217,18 @@ function openEdit(region, point, keyboard = false) {
     if (field.readOnly) input.placeholder = document.documentElement.lang === "en" ? "Edit in JSON view" : "在 JSON 视图中编辑";
     label.append(input);
     (work && optionalWork(field.key) && !field.value ? extra : editFields).append(label);
-    const queue = () => {
-      clearTimeout(pendingFields.get(fieldId(field))?.timer);
-      const timer = setTimeout(() => {
-        pendingFields.delete(fieldId(field));
+    const queue = composing => {
+      if (!edited || openedSession !== session) return;
+      const id = fieldId(field);
+      clearTimeout(pendingFields.get(id)?.timer);
+      const timer = composing ? undefined : setTimeout(() => {
+        pendingFields.delete(id);
         sendField(field, input.value);
       }, 155);
-      pendingFields.set(fieldId(field), { timer, field, input });
+      pendingFields.set(id, { timer, field, input });
     };
-    input.addEventListener("input", event => { if (!event.isComposing) queue(); });
-    input.addEventListener("compositionend", queue);
+    input.addEventListener("input", event => queue(event.isComposing));
+    input.addEventListener("compositionend", () => queue(false));
   }
   if (extra.childElementCount) editFields.append(optional);
   editPanel.inert = false;
@@ -240,14 +238,11 @@ function openEdit(region, point, keyboard = false) {
   const y = viewport.top + (point?.y ?? region.top) * scale;
   const start = Math.min(y - 18, innerHeight - editPanel.offsetHeight - 10);
   editPanel.style.top = Math.max(0, Math.max(6, start) - viewport.top) + "px";
-  if (keyboard) editFields.querySelector("input,textarea")?.focus({preventScroll:true});
+  editFields.querySelector("input,textarea")?.focus({preventScroll:true});
 }
 
 function installEditing(page, targets, token, theme) {
-  if (theme !== editTheme) {
-    closeEdit();
-    suppressedTarget = null;
-  }
+  if (theme !== editTheme) closeEdit();
   editToken = token;
   editTheme = theme;
   regions = documentRegions(page, targets);
@@ -278,31 +273,20 @@ function findEditRegion(event) {
     region: regions.find(region => x >= region.left && x <= region.right && y >= region.top && y <= region.bottom)
   };
 }
-editHit.addEventListener("mousemove", event => {
-  if (!editEnabled || edited || event.buttons || performance.now() < suppressUntil) return;
-  const {region, y} = findEditRegion(event);
-  if (region && targetId(region.target) === suppressedTarget) return;
-  suppressedTarget = null;
-  if (region === candidate) return;
-  clearTimeout(timer);
-  candidate = region;
-  if (region) timer = setTimeout(() => openEdit(region, {y}), 130);
-}, {passive:true});
-editHit.addEventListener("mouseleave", () => {
-  clearTimeout(timer);
-  candidate = null;
-  if (!edited) suppressedTarget = null;
-});
+// Handle the host's margins as well as the hit layer over the document.
+document.addEventListener("pointerdown", event => {
+  if (event.button !== 0) return;
+  dismissedOnPress = edited !== null && !editPanel.contains(event.target);
+  if (dismissedOnPress) closeEdit();
+}, true);
 editHit.addEventListener("click", event => {
+  if (dismissedOnPress) return;
   const {region, y} = findEditRegion(event);
-  if (region && editEnabled) {
-    if (edited && targetId(edited) === targetId(region.target)) editPinned = true;
-    else {
-      closeEdit();
-      openEdit(region, {y}, true);
-    }
-  }
+  if (region) openEdit(region, {y});
 });
+editHit.addEventListener("pointermove", event => {
+  editHit.style.cursor = findEditRegion(event).region ? "pointer" : "";
+}, { passive: true });
 addEventListener("keydown", event => {
   if (event.key === "Alt") {
     closeEdit();
@@ -313,16 +297,6 @@ function stopSelecting() { paper.classList.remove("selecting"); }
 addEventListener("keyup", stopSelecting);
 addEventListener("blur", stopSelecting);
 
-editPanel.addEventListener("pointerleave", () => {
-  if (editPinned) return;
-  suppressUntil = performance.now() + 120;
-  closeEdit();
-});
-editPanel.addEventListener("pointerdown", () => {
-  if (edited) {
-    editPinned = true;
-  }
-});
 editPanel.querySelector("button").addEventListener("click", closeEdit);
 function reportReading() {
   if (!current) return;
@@ -355,8 +329,6 @@ window.jianliJump = (section, index) => {
 };
 
 addEventListener("scroll", () => {
-  suppressUntil = performance.now() + 140;
-  if (!editPinned) closeEdit();
   reportReading();
 }, {passive:true});
 window.jianliEditEnabled = enabled => {

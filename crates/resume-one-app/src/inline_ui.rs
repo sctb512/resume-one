@@ -1,9 +1,4 @@
-use std::{
-    cell::Cell,
-    collections::HashMap,
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use std::{cell::Cell, collections::HashMap, rc::Rc, time::Duration};
 
 use crate::i18n::tr;
 use gpui::{
@@ -26,35 +21,17 @@ actions!(resume_one, [OpenInline, DismissInline]);
 #[derive(Default)]
 pub(super) struct InlineUi {
     pub form: Option<InlineForm>,
-    generation: u64,
-    form_epoch: u64,
-    pub paper_hovered: Option<usize>,
-    form_hovered: bool,
-    closing: bool,
-    closing_explicit: bool,
-    suppressed: Option<(String, Option<usize>)>,
+    pub dismissed_on_press: bool,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     visibility: Visibility,
     retiring: Option<RetiringForm>,
-    candidate: Option<HoverCandidate>,
-    scroll_until: Option<Instant>,
     controls: HashMap<String, ControlVisibility>,
     scroll: ScrollHandle,
 }
 
-const INLINE_HOVER_DELAY: Duration = Duration::from_millis(140);
-const INLINE_SWITCH_DELAY: Duration = Duration::from_millis(85);
 const INLINE_FADE_IN: Duration = Duration::from_millis(160);
 const INLINE_FADE_OUT: Duration = Duration::from_millis(120);
 const INLINE_HANDOFF: Duration = Duration::from_millis(90);
-
-struct HoverCandidate {
-    section: String,
-    index: Option<usize>,
-    page: usize,
-    started: Instant,
-    delay: Duration,
-}
 
 struct RetiringForm {
     form: InlineForm,
@@ -78,7 +55,6 @@ pub(super) struct InlineForm {
     history_before: Option<String>,
     history_slot: usize,
     error: Option<String>,
-    pinned: bool,
     show_optional: bool,
 }
 
@@ -328,23 +304,6 @@ fn field_label(key: &str) -> &'static str {
 }
 
 impl ResumeOne {
-    pub(super) fn open_pinned_inline(
-        &mut self,
-        section: &str,
-        index: Option<usize>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_inline(section, index, window, cx);
-        if let Some(form) = &mut self.inline.form
-            && form.section == section
-            && form.index == index
-        {
-            form.pinned = true;
-            cx.notify();
-        }
-    }
-
     pub(super) fn inline_form_geometry(&self) -> (f32, f32) {
         let style = self.active_style();
         let paper = style.page.width_mm * 3. * self.preview_scale;
@@ -357,34 +316,10 @@ impl ResumeOne {
         (width, inset)
     }
 
-    pub(super) fn cancel_inline_candidate(&mut self) {
-        self.inline.candidate = None;
-        self.inline.generation += 1;
-    }
-
-    pub(super) fn inline_region_left(&mut self, section: &str, index: Option<usize>, page: usize) {
-        if self
-            .inline
-            .suppressed
-            .as_ref()
-            .is_some_and(|target| target.0 == section && target.1 == index)
-        {
-            self.inline.suppressed = None;
-        }
-        if self.inline.candidate.as_ref().is_some_and(|candidate| {
-            candidate.section == section && candidate.index == index && candidate.page == page
-        }) {
-            self.cancel_inline_candidate();
-        }
-    }
-
     pub(super) fn preview_scrolled(&mut self, cx: &mut Context<Self>) {
-        self.cancel_inline_candidate();
         self.hovered_item = None;
         self.hovered_section = None;
         self.inline.controls.clear();
-        self.inline.scroll_until =
-            Some(cx.background_executor().now() + Duration::from_millis(100));
         cx.notify();
     }
 
@@ -422,96 +357,6 @@ impl ResumeOne {
         })
     }
 
-    pub(super) fn schedule_inline(
-        &mut self,
-        section: &str,
-        index: Option<usize>,
-        page: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let now = cx.background_executor().now();
-        if self
-            .inline
-            .suppressed
-            .as_ref()
-            .is_some_and(|target| target.0 == section && target.1 == index)
-        {
-            return;
-        }
-        self.inline.suppressed = None;
-        if self.inline_focused(window, cx)
-            || self.inline.form_hovered
-            || self.inline.form.as_ref().is_some_and(|form| form.pinned)
-            || self.inline.scroll_until.is_some_and(|until| now < until)
-        {
-            return;
-        }
-        if self.inline_matches(section, index) {
-            self.cancel_inline_candidate();
-            self.resume_inline(cx);
-            if let Some(form) = &mut self.inline.form
-                && form.page != Some(page)
-            {
-                form.page = Some(page);
-                cx.notify();
-            }
-            return;
-        }
-        if let Some(candidate) = &self.inline.candidate
-            && candidate.section == section
-            && candidate.index == index
-            && candidate.page == page
-        {
-            if now.saturating_duration_since(candidate.started) >= candidate.delay {
-                self.open_inline(section, index, window, cx);
-                if let Some(form) = &mut self.inline.form {
-                    form.page = Some(page);
-                }
-            }
-            return;
-        }
-        self.inline.generation += 1;
-        let generation = self.inline.generation;
-        let section = section.to_owned();
-        let delay = if self.inline.form.is_some() {
-            INLINE_SWITCH_DELAY
-        } else {
-            INLINE_HOVER_DELAY
-        };
-        self.inline.candidate = Some(HoverCandidate {
-            section: section.clone(),
-            index,
-            page,
-            started: now,
-            delay,
-        });
-        let timer = cx.background_executor().timer(delay);
-        cx.spawn_in(window, async move |this, cx| {
-            timer.await;
-            this.update_in(cx, |this, window, cx| {
-                let still_hovered = match index {
-                    Some(index) => {
-                        this.hovered_item.as_ref() == Some(&(section.clone(), index, page))
-                    }
-                    None => this.hovered_section.as_ref() == Some(&(section.clone(), page)),
-                };
-                if generation == this.inline.generation
-                    && still_hovered
-                    && !this.inline.form_hovered
-                    && !this.inline_focused(window, cx)
-                {
-                    this.open_inline(&section, index, window, cx);
-                    if let Some(form) = &mut this.inline.form {
-                        form.page = Some(page);
-                    }
-                }
-            })
-            .ok();
-        })
-        .detach();
-    }
-
     pub(super) fn open_inline(
         &mut self,
         section: &str,
@@ -522,11 +367,7 @@ impl ResumeOne {
         if self.source_mode || !self.structure_enabled() || self.recovery_pending {
             return;
         }
-        self.inline.suppressed = None;
-        self.inline.closing_explicit = false;
         if self.inline_matches(section, index) {
-            self.cancel_inline_candidate();
-            self.resume_inline(cx);
             return;
         }
         if !self.ensure_editor(window, cx) || self.recovery_pending {
@@ -548,38 +389,22 @@ impl ResumeOne {
         if !item.is_object() {
             return;
         }
-        self.cancel_inline_candidate();
+        if self.inline.form.is_some() {
+            self.flush_inline_fields(window, cx);
+            self.retire_inline(INLINE_HANDOFF, cx);
+        }
         let now = cx.background_executor().now();
-        let replacing = self.inline.form.is_some();
-        self.inline.retiring =
-            self.inline
-                .form
-                .take()
-                .filter(|_| !self.reduce_motion)
-                .map(|form| {
-                    let mut visibility = self.inline.visibility.clone();
-                    visibility.retarget(0., now, INLINE_HANDOFF, false);
-                    RetiringForm {
-                        form,
-                        scroll: self.inline.scroll.clone(),
-                        visibility,
-                    }
-                });
-        self.inline.form_epoch += 1;
-        self.inline.form_hovered = false;
-        self.inline.closing = false;
-        self.inline.bounds.set(None);
+        let duration = if let Some(old) = &mut self.inline.retiring {
+            old.visibility
+                .retarget(0., now, INLINE_HANDOFF, self.reduce_motion);
+            INLINE_HANDOFF
+        } else {
+            INLINE_FADE_IN
+        };
         self.inline.visibility.snap(0.);
-        self.inline.visibility.retarget(
-            1.,
-            now,
-            if replacing {
-                INLINE_HANDOFF
-            } else {
-                INLINE_FADE_IN
-            },
-            self.reduce_motion,
-        );
+        self.inline
+            .visibility
+            .retarget(1., now, duration, self.reduce_motion);
         self.inline.scroll = ScrollHandle::new();
         let mut fields: Vec<_> = text_fields(section)
             .iter()
@@ -635,7 +460,6 @@ impl ResumeOne {
             history_before: None,
             history_slot: self.visual_undo.len(),
             error: None,
-            pinned: false,
             show_optional: false,
         });
         self.sync_inline_error();
@@ -841,7 +665,6 @@ impl ResumeOne {
         let section = form.section.clone();
         let index = form.index;
         let page = form.page;
-        let retained_pinned = form.pinned;
         let retained_optional = form.show_optional;
         if self
             .visual_undo
@@ -860,7 +683,6 @@ impl ResumeOne {
         self.visual_redo.clear();
         self.replace_editor_source(&after, window, cx);
         let owner = cx.entity().downgrade();
-        let retained_hover = self.inline.form_hovered;
         let retained_offset = self.inline.scroll.offset();
         window.defer(cx, move |window, cx| {
             if let Some(owner) = owner.upgrade() {
@@ -875,15 +697,13 @@ impl ResumeOne {
                     }
                     this.clear_inline();
                     this.open_inline(&section, index, window, cx);
-                    // Structural edits rebuild fields but are not a new hover.
+                    // Rebuilding fields preserves the visible editing session.
                     this.inline.visibility.snap(1.);
                     if let Some(form) = &mut this.inline.form {
                         form.page = page;
-                        form.pinned = retained_pinned;
                         form.show_optional = retained_optional;
                     }
                     this.inline.scroll.set_offset(retained_offset);
-                    this.inline.form_hovered = retained_hover;
                     if let Some((key, list_index)) = focus {
                         let input = this
                             .inline
@@ -924,8 +744,6 @@ impl ResumeOne {
             return false;
         };
         let input = field.input.clone();
-        form.pinned = true;
-        self.resume_inline(cx);
         input.update(cx, |state, cx| state.focus(window, cx));
         cx.notify();
         true
@@ -969,86 +787,20 @@ impl ResumeOne {
             })
     }
 
-    pub(super) fn paper_hover_changed(
-        &mut self,
-        page: usize,
-        hovering: bool,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) {
-        if hovering {
-            self.inline.paper_hovered = Some(page);
-        } else if self.inline.paper_hovered == Some(page) {
-            self.inline.paper_hovered = None;
-            self.cancel_inline_candidate();
-            self.inline.suppressed = None;
-        }
-    }
-
-    pub(super) fn form_hover_changed(
-        &mut self,
-        form_epoch: u64,
-        hovering: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if form_epoch != self.inline.form_epoch {
-            return;
-        }
-        self.inline.form_hovered = hovering;
-        if hovering {
-            self.cancel_inline_candidate();
-            self.inline.suppressed = None;
-            self.resume_inline(cx);
-        } else {
-            self.close_inline_outside(window, cx);
-        }
-    }
-
     pub(super) fn inline_pointer_events(&self, cx: &Context<Self>) -> impl IntoElement {
         let view = cx.entity().downgrade();
-        // Global pointer listeners belong to paint, not Render/request_layout.
-        // This transparent canvas inserts no hitbox and consumes no layout space.
+        // Capture before the clicked control changes focus or replaces the form.
         gpui::canvas(
             |_, _, _| (),
             move |_, (), window, _| {
-                let exit_view = view.clone();
-                let press_view = view.clone();
-                window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, window, cx| {
-                    if phase == gpui::DispatchPhase::Capture {
-                        view.update(cx, |app, cx| {
-                            app.inline_pointer_moved(event.position, window, cx)
-                        })
-                        .ok();
-                    }
-                });
-                window.on_mouse_event(move |_: &gpui::MouseExitEvent, phase, window, cx| {
-                    if phase == gpui::DispatchPhase::Capture {
-                        exit_view
-                            .update(cx, |app, cx| app.inline_window_left(window, cx))
-                            .ok();
-                    }
-                });
-                window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, _, cx| {
+                window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, window, cx| {
                     if phase == gpui::DispatchPhase::Capture
                         && event.button == gpui::MouseButton::Left
                     {
-                        press_view
-                            .update(cx, |app, cx| {
-                                if app
-                                    .inline
-                                    .bounds
-                                    .get()
-                                    .is_some_and(|bounds| bounds.contains(&event.position))
-                                    && !app.inline.closing_explicit
-                                    && let Some(form) = &mut app.inline.form
-                                {
-                                    form.pinned = true;
-                                    app.resume_inline(cx);
-                                    cx.notify();
-                                }
-                            })
-                            .ok();
+                        view.update(cx, |app, cx| {
+                            app.inline_pressed(event.position, window, cx);
+                        })
+                        .ok();
                     }
                 });
             },
@@ -1057,87 +809,67 @@ impl ResumeOne {
         .size_full()
     }
 
-    pub(super) fn inline_pointer_moved(
+    fn inline_pressed(
         &mut self,
         position: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(bounds) = self.inline.bounds.get() else {
+        self.inline.dismissed_on_press = self
+            .inline
+            .bounds
+            .get()
+            .is_some_and(|bounds| !bounds.contains(&position));
+        if self.inline.dismissed_on_press {
+            self.close_inline(window, cx);
+        }
+        self.original_preview.dismiss_edit_outside(position);
+    }
+
+    fn flush_inline_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(form) = self.inline.form.as_ref() else {
             return;
         };
-        if self.inline.form.is_none() {
-            return;
+        // Compose/commit can still be pending when the click moves focus away.
+        let pending: Vec<_> = form
+            .fields
+            .iter()
+            .filter(|field| {
+                field.input.read(cx).is_composing()
+                    || field.input.read(cx).focus_handle(cx).is_focused(window)
+            })
+            .map(|field| (field.key, field.input.clone()))
+            .collect();
+        for (key, input) in pending {
+            input.update(cx, |state, cx| state.unmark_text(window, cx));
+            self.inline_field_changed(key, &input, window, cx);
         }
-        let inside = bounds.contains(&position);
-        if inside && self.inline.closing_explicit {
-            return;
-        }
-        if self.inline.form_hovered != inside || (!inside && !self.inline.closing) {
-            self.form_hover_changed(self.inline.form_epoch, inside, window, cx);
-        }
-    }
-
-    pub(super) fn inline_window_left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.cancel_inline_candidate();
-        self.inline.form_hovered = false;
-        self.close_inline_outside(window, cx);
-    }
-
-    pub(super) fn close_inline_outside(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.inline.closing_explicit
-            && self.inline.form.as_ref().is_some_and(|form| form.pinned)
-        {
-            return;
-        }
-        if self.inline.form.is_some() && !self.inline.form_hovered && !self.inline.closing {
-            self.cancel_inline_candidate();
-            let form = self.inline.form.as_ref().unwrap();
-            self.inline.suppressed = Some((form.section.clone(), form.index));
-            // Preserve the visible text before dropping focus, including an IME
-            // commit that has not yet reached the normal Change subscription.
-            let pending: Vec<_> = form
-                .fields
-                .iter()
-                .filter(|field| {
-                    field.input.read(cx).is_composing()
-                        || field.input.read(cx).focus_handle(cx).is_focused(window)
-                })
-                .map(|field| (field.key, field.input.clone()))
-                .collect();
-            for (key, input) in pending {
-                input.update(cx, |state, cx| state.unmark_text(window, cx));
-                self.inline_field_changed(key, &input, window, cx);
-            }
-            if self.inline_focused(window, cx) {
-                window.focus(&self.focus);
-            }
-            if self.reduce_motion {
-                let suppressed = self.inline.suppressed.clone();
-                self.clear_inline();
-                self.inline.suppressed = suppressed;
-            } else {
-                self.inline.closing = true;
-                self.inline.visibility.retarget(
-                    0.,
-                    cx.background_executor().now(),
-                    INLINE_FADE_OUT,
-                    false,
-                );
-            }
-            cx.notify();
+        if self.inline_focused(window, cx) {
+            window.focus(&self.focus);
         }
     }
 
-    fn resume_inline(&mut self, cx: &mut Context<Self>) {
-        if self.inline.form.is_some() && self.inline.closing && !self.inline.closing_explicit {
-            self.inline.closing = false;
-            self.inline.visibility.retarget(
-                1.,
-                cx.background_executor().now(),
-                INLINE_FADE_IN,
-                self.reduce_motion,
-            );
+    fn retire_inline(&mut self, duration: Duration, cx: &Context<Self>) {
+        let Some(form) = self.inline.form.take() else {
+            return;
+        };
+        let now = cx.background_executor().now();
+        let mut visibility = self.inline.visibility.clone();
+        visibility.retarget(0., now, duration, self.reduce_motion);
+        self.inline.retiring =
+            (!self.reduce_motion && visibility.sample(now).0 > 0.).then(|| RetiringForm {
+                form,
+                scroll: self.inline.scroll.clone(),
+                visibility,
+            });
+        self.inline.bounds.set(None);
+        self.inline.visibility.snap(0.);
+    }
+
+    pub(super) fn close_inline(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.inline.form.is_some() {
+            self.flush_inline_fields(window, cx);
+            self.retire_inline(INLINE_FADE_OUT, cx);
             cx.notify();
         }
     }
@@ -1145,21 +877,13 @@ impl ResumeOne {
     pub(super) fn advance_inline_motion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         if self.reduce_motion {
-            self.inline
-                .visibility
-                .snap(if self.inline.closing { 0. } else { 1. });
+            self.inline.visibility.snap(1.);
             self.inline.retiring = None;
             for control in self.inline.controls.values_mut() {
                 control
                     .visibility
                     .snap(if control.hovered { 1. } else { 0. });
             }
-        }
-        let (alpha, done) = self.inline.visibility.sample(now);
-        if self.inline.closing && done && alpha == 0. {
-            let suppressed = self.inline.suppressed.clone();
-            self.clear_inline();
-            self.inline.suppressed = suppressed;
         }
         if self
             .inline
@@ -1213,16 +937,9 @@ impl ResumeOne {
     pub(super) fn clear_inline(&mut self) {
         self.inline.form = None;
         self.inline.retiring = None;
-        self.inline.form_hovered = false;
-        self.inline.closing = false;
-        self.inline.closing_explicit = false;
-        self.inline.suppressed = None;
         self.inline.bounds.set(None);
         self.inline.visibility.snap(0.);
-        self.inline.candidate = None;
         self.inline.controls.clear();
-        self.inline.generation += 1;
-        self.inline.form_epoch += 1;
     }
 
     pub(super) fn dismiss_inline(
@@ -1263,9 +980,7 @@ impl ResumeOne {
         }
         let insertion = self.cancel_insertion();
         if self.inline.form.is_some() {
-            self.inline.form_hovered = false;
-            self.inline.closing_explicit = true;
-            self.close_inline_outside(window, cx);
+            self.close_inline(window, cx);
             self.focus_current(window, cx);
             cx.notify();
         } else if insertion {
@@ -1454,10 +1169,10 @@ impl ResumeOne {
                                 .text_color(color(palette.muted))
                                 .child("−")
                                 .on_click(cx.listener(move |this, _, window, cx| {
-                                    cx.stop_propagation();
                                     if retiring {
                                         return;
                                     }
+                                    cx.stop_propagation();
                                     this.inline_list_structure(
                                         key,
                                         StringListChange::Remove { index },
@@ -1577,10 +1292,10 @@ impl ResumeOne {
                                     .text_color(color(palette.muted))
                                     .child("−")
                                     .on_click(cx.listener(move |this, _, window, cx| {
-                                        cx.stop_propagation();
                                         if retiring {
                                             return;
                                         }
+                                        cx.stop_propagation();
                                         this.inline_profile_structure(
                                             ProfileChange::Remove { index },
                                             window,
@@ -1651,7 +1366,9 @@ impl ResumeOne {
                             })
                             .relative()
                             .opacity(alpha)
-                            .occlude()
+                            .when(!retiring, |panel| {
+                                panel.occlude().on_click(|_, _, cx| cx.stop_propagation())
+                            })
                             .w(px(width))
                             .flex()
                             .flex_col()
@@ -1665,7 +1382,6 @@ impl ResumeOne {
                             .border_1()
                             .border_color(color(palette.line))
                             .bg(color(palette.surface))
-                            .on_click(|_, _, cx| cx.stop_propagation())
                             .child(
                                 div()
                                     .flex()
@@ -1794,19 +1510,6 @@ impl ResumeOne {
                                         )))
                                         .child(message),
                                 )
-                            })
-                            .when(retiring, |view| {
-                                view.child(
-                                    div()
-                                        .id("retiring-inline-shield")
-                                        .absolute()
-                                        .inset_0()
-                                        .occlude()
-                                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
-                                            cx.stop_propagation()
-                                        })
-                                        .on_click(|_, _, cx| cx.stop_propagation()),
-                                )
                             }),
                     ),
             ),
@@ -1840,10 +1543,10 @@ impl ResumeOne {
             .text_color(color(self.active_style().colors.accent))
             .child("+")
             .on_click(cx.listener(move |this, _, window, cx| {
-                cx.stop_propagation();
                 if retiring {
                     return;
                 }
+                cx.stop_propagation();
                 this.inline_list_structure(key, StringListChange::Insert { index }, window, cx);
             }))
     }
@@ -1941,10 +1644,10 @@ impl ResumeOne {
             .text_color(color(self.active_style().colors.accent))
             .child("+")
             .on_click(cx.listener(move |this, _, window, cx| {
-                cx.stop_propagation();
                 if retiring {
                     return;
                 }
+                cx.stop_propagation();
                 this.inline_profile_structure(ProfileChange::Insert { index }, window, cx);
             }))
     }
@@ -2090,11 +1793,13 @@ mod tests {
                 Some(gpui::MouseButton::Left),
                 Modifiers::none(),
             );
-            cx.update(|_, cx| assert!(!view.read(cx).inline.closing));
+            cx.update(|_, cx| assert!(view.read(cx).inline.form.is_some()));
         }
         let outside = point(paper.left() + px(3.), form.top() + px(20.));
         cx.simulate_mouse_move(outside, Some(gpui::MouseButton::Left), Modifiers::none());
-        cx.update(|_, cx| assert!(view.read(cx).inline.closing));
+        cx.update(|_, cx| assert!(view.read(cx).inline.form.is_some()));
+        cx.simulate_click(outside, Modifiers::none());
+        cx.update(|_, cx| assert!(view.read(cx).inline.form.is_none()));
         assert_eq!(right, cx.debug_bounds("module-panel").unwrap());
         assert_eq!(paper, cx.debug_bounds("resume-paper").unwrap());
     }
@@ -2168,7 +1873,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn leaving_a_focused_form_commits_visible_ime_text_without_saving(cx: &mut TestAppContext) {
+    fn clicking_outside_commits_visible_ime_text_without_saving(cx: &mut TestAppContext) {
         cx.update(gpui_component::init);
         let executor = cx.executor();
         let root = tempfile::tempdir().unwrap();
@@ -2222,11 +1927,11 @@ mod tests {
                 cx.update(|window, cx| {
                     view.update(cx, |app, cx| {
                         app.reduce_motion = true;
-                        app.inline_pointer_moved(outside, window, cx);
+                        app.inline_pressed(outside, window, cx);
                     });
                 });
             } else {
-                cx.simulate_mouse_move(outside, None, Modifiers::none());
+                cx.simulate_click(outside, Modifiers::none());
             }
             cx.update(|window, cx| {
                 let app = view.read(cx);
@@ -2242,12 +1947,8 @@ mod tests {
                         .contains("简里")
                 );
                 assert!(app.editor.as_ref().unwrap().buffer.is_dirty());
-                if immediate {
-                    assert!(app.inline.form.is_none());
-                } else {
-                    assert!(app.inline.closing);
-                    assert_eq!(app.inline.visibility.target(), 0.);
-                }
+                assert!(app.inline.form.is_none());
+                assert_eq!(app.inline.retiring.is_none(), immediate);
             });
             executor.advance_clock(INLINE_FADE_OUT);
             cx.update(|window, _| window.refresh());
@@ -2267,190 +1968,6 @@ mod tests {
             });
             assert_eq!(std::fs::read(&path).unwrap(), disk);
         }
-    }
-
-    #[gpui::test]
-    fn exit_does_not_reopen_the_same_target_or_reverse_an_explicit_dismissal(
-        cx: &mut TestAppContext,
-    ) {
-        cx.update(gpui_component::init);
-        let executor = cx.executor();
-        let (view, cx) =
-            cx.add_window_view(|_, cx| ResumeOne::new(AppModel::load(None).unwrap(), cx));
-        cx.update(|window, cx| {
-            view.update(cx, |app, cx| {
-                app.open_inline("work", Some(0), window, cx);
-                app.paper_hover_changed(0, true, window, cx);
-            })
-        });
-        executor.advance_clock(INLINE_FADE_IN);
-        cx.update(|window, cx| {
-            view.update(cx, |app, cx| {
-                app.form_hover_changed(app.inline.form_epoch, false, window, cx);
-            })
-        });
-        executor.advance_clock(INLINE_FADE_OUT);
-        cx.update(|window, _| window.refresh());
-        cx.update(|window, cx| {
-            view.update(cx, |app, cx| {
-                assert!(app.inline.form.is_none());
-                app.hovered_item = Some(("work".into(), 0, 0));
-                app.schedule_inline("work", Some(0), 0, window, cx);
-                assert!(app.inline.candidate.is_none());
-                app.inline_region_left("work", Some(0), 0);
-                app.schedule_inline("work", Some(0), 0, window, cx);
-                assert!(app.inline.candidate.is_some());
-            })
-        });
-        executor.advance_clock(INLINE_HOVER_DELAY);
-        cx.run_until_parked();
-        cx.update(|window, cx| {
-            view.update(cx, |app, cx| {
-                assert!(app.inline_matches("work", Some(0)));
-                app.dismiss_inline(&DismissInline, window, cx);
-                let inside = app.inline.bounds.get().unwrap().center();
-                app.inline_pointer_moved(inside, window, cx);
-                assert!(app.inline.closing && app.inline.closing_explicit);
-                // Explicit click/keyboard activation still opens the same target.
-                app.open_inline("work", Some(0), window, cx);
-                assert!(!app.inline.closing && !app.inline.closing_explicit);
-            })
-        });
-    }
-
-    #[gpui::test]
-    fn module_movement_keeps_one_dwell_but_leaving_or_scrolling_cancels_it(
-        cx: &mut TestAppContext,
-    ) {
-        cx.update(gpui_component::init);
-        let executor = cx.executor();
-        let (view, cx) =
-            cx.add_window_view(|_, cx| ResumeOne::new(AppModel::load(None).unwrap(), cx));
-        let enter = |window: &mut Window, cx: &mut App| {
-            view.update(cx, |app, cx| {
-                app.hovered_item = Some(("work".into(), 0, 0));
-                app.schedule_inline("work", Some(0), 0, window, cx);
-            });
-        };
-        cx.update(enter);
-        let generation = cx.update(|_, cx| view.read(cx).inline.generation);
-        executor.advance_clock(Duration::from_millis(100));
-        cx.update(enter);
-        executor.advance_clock(Duration::from_millis(25));
-        cx.update(enter);
-        cx.update(|_, cx| assert_eq!(generation, view.read(cx).inline.generation));
-        executor.advance_clock(Duration::from_millis(14));
-        cx.run_until_parked();
-        cx.update(|_, cx| assert!(view.read(cx).inline.form.is_none()));
-        executor.advance_clock(Duration::from_millis(1));
-        cx.run_until_parked();
-        cx.update(|_, cx| {
-            assert!(
-                view.read(cx).inline_matches("work", Some(0)),
-                "moving within a module must not restart the 140ms dwell"
-            )
-        });
-
-        cx.update(|window, cx| {
-            view.update(cx, |app, cx| {
-                app.clear_inline();
-                app.hovered_item = Some(("work".into(), 0, 0));
-                app.schedule_inline("work", Some(0), 0, window, cx);
-            })
-        });
-        executor.advance_clock(Duration::from_millis(110));
-        cx.update(|_, cx| {
-            view.update(cx, |app, _| {
-                app.hovered_item = None;
-                app.inline_region_left("work", Some(0), 0);
-            })
-        });
-        executor.advance_clock(Duration::from_millis(35));
-        cx.run_until_parked();
-        cx.update(|_, cx| {
-            assert!(
-                view.read(cx).inline.form.is_none(),
-                "a cancelled dwell cannot open after leaving the module"
-            )
-        });
-        cx.update(|_, cx| assert!(view.read(cx).inline.candidate.is_none()));
-
-        cx.update(enter);
-        executor.advance_clock(Duration::from_millis(50));
-        cx.update(|_, cx| view.update(cx, |app, cx| app.preview_scrolled(cx)));
-        executor.advance_clock(INLINE_HOVER_DELAY);
-        cx.run_until_parked();
-        cx.update(|_, cx| assert!(view.read(cx).inline.form.is_none()));
-        cx.update(enter);
-        executor.advance_clock(INLINE_HOVER_DELAY);
-        cx.run_until_parked();
-        cx.update(|_, cx| assert!(view.read(cx).inline_matches("work", Some(0))));
-    }
-
-    #[gpui::test]
-    fn interrupted_fade_keeps_progress_and_only_unmounts_after_a_hidden_frame(
-        cx: &mut TestAppContext,
-    ) {
-        cx.update(gpui_component::init);
-        let executor = cx.executor();
-        let (view, cx) =
-            cx.add_window_view(|_, cx| ResumeOne::new(AppModel::load(None).unwrap(), cx));
-        cx.update(|window, cx| {
-            view.update(cx, |app, cx| {
-                app.open_inline("work", Some(0), window, cx);
-            })
-        });
-        cx.update(|window, _| window.refresh());
-        let form = cx.debug_bounds("inline-form").unwrap();
-        let paper = cx.debug_bounds("resume-paper").unwrap();
-        let outside = point(paper.left() + px(5.), form.top() + px(20.));
-        assert!(paper.contains(&outside));
-        assert!(!form.contains(&outside));
-        for _ in 0..10 {
-            cx.simulate_mouse_move(form.center(), None, Modifiers::none());
-            executor.advance_clock(INLINE_FADE_IN);
-            cx.update(|window, _| window.refresh());
-            cx.simulate_mouse_move(outside, None, Modifiers::none());
-            cx.update(|_, cx| assert!(view.read(cx).inline.closing));
-            executor.advance_clock(Duration::from_millis(30));
-            cx.update(|window, _| window.refresh());
-            let before = cx.update(|_, cx| {
-                view.read(cx)
-                    .inline
-                    .visibility
-                    .sample(cx.background_executor().now())
-                    .0
-            });
-            assert!(before > 0. && before < 1.);
-            cx.simulate_mouse_move(form.center(), None, Modifiers::none());
-            cx.update(|_, cx| {
-                let app = view.read(cx);
-                assert_eq!(
-                    before,
-                    app.inline
-                        .visibility
-                        .sample(cx.background_executor().now())
-                        .0
-                );
-                assert!(!app.inline.closing);
-            });
-        }
-        executor.advance_clock(INLINE_FADE_IN);
-        cx.update(|window, _| window.refresh());
-        cx.simulate_mouse_move(outside, None, Modifiers::none());
-        executor.advance_clock(INLINE_FADE_OUT - Duration::from_millis(1));
-        cx.update(|window, _| window.refresh());
-        cx.update(|_, cx| assert!(view.read(cx).inline.form.is_some()));
-        executor.advance_clock(Duration::from_millis(1));
-        cx.update(|window, _| window.refresh());
-        cx.update(|_, cx| assert!(view.read(cx).inline.form.is_none()));
-        cx.update(|window, cx| {
-            view.update(cx, |app, cx| app.open_inline("work", Some(0), window, cx));
-        });
-        executor.advance_clock(INLINE_FADE_IN);
-        cx.update(|window, _| window.refresh());
-        cx.simulate_event(gpui::MouseExitEvent::default());
-        cx.update(|_, cx| assert!(view.read(cx).inline.closing));
     }
 
     #[gpui::test]
@@ -2549,7 +2066,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn clicking_a_work_field_keeps_the_form_open_outside_its_bounds(cx: &mut TestAppContext) {
+    fn moving_outside_keeps_the_form_open_and_toolbar_click_closes_it(cx: &mut TestAppContext) {
         cx.update(gpui_component::init);
         let child = std::rc::Rc::new(std::cell::RefCell::new(None));
         let output = child.clone();
@@ -2567,144 +2084,16 @@ mod tests {
         cx.update(|window, _| window.refresh());
         let summary = cx.debug_bounds("inline-field-summary").unwrap();
         cx.simulate_click(summary.center(), Modifiers::none());
-        let outside = gpui::point(px(24.), px(100.));
+        let outside = cx.debug_bounds("open-menu").unwrap().center();
         cx.simulate_mouse_move(outside, None, Modifiers::none());
+        cx.simulate_event(gpui::MouseExitEvent::default());
         cx.executor().advance_clock(INLINE_FADE_OUT);
-        cx.update(|window, cx| {
-            assert!(
-                view.read(cx)
-                    .inline
-                    .form
-                    .as_ref()
-                    .is_some_and(|form| form.pinned)
-            );
-            view.update(cx, |app, cx| app.dismiss_inline(&DismissInline, window, cx));
-        });
-        cx.executor().advance_clock(INLINE_FADE_OUT);
-        cx.update(|window, _| window.refresh());
-        cx.update(|_, cx| assert!(view.read(cx).inline.form.is_none()));
-    }
-
-    #[gpui::test]
-    fn hover_exit_uses_the_form_not_the_paper_and_ignores_stale_events(cx: &mut TestAppContext) {
-        cx.update(gpui_component::init);
-        let executor = cx.executor();
-        let (view, cx) =
-            cx.add_window_view(|_, cx| ResumeOne::new(AppModel::load(None).unwrap(), cx));
-        cx.update(|window, cx| {
-            view.update(cx, |app, cx| {
-                app.open_inline("work", Some(0), window, cx);
-                let epoch = app.inline.form_epoch;
-                app.form_hover_changed(epoch, true, window, cx);
-                app.paper_hover_changed(0, true, window, cx);
-                app.paper_hover_changed(1, true, window, cx);
-                app.paper_hover_changed(0, false, window, cx);
-                assert_eq!(app.inline.paper_hovered, Some(1));
-                assert!(!app.inline.closing);
-            })
-        });
-        executor.advance_clock(INLINE_FADE_IN);
-        cx.update(|window, cx| {
-            view.update(cx, |app, cx| {
-                let epoch = app.inline.form_epoch;
-                app.form_hover_changed(epoch, false, window, cx);
-                assert!(
-                    app.inline.closing,
-                    "leaving the editor must start fading immediately, even on the paper"
-                );
-                app.paper_hover_changed(0, true, window, cx);
-                assert!(
-                    app.inline.closing,
-                    "paper re-entry must not keep an editor alive"
-                );
-                app.form_hover_changed(epoch - 1, true, window, cx);
-                assert!(
-                    app.inline.closing,
-                    "an old form cannot reverse the current fade"
-                );
-            })
-        });
-        executor.advance_clock(INLINE_FADE_OUT / 2);
-        cx.update(|window, cx| {
-            view.update(cx, |app, cx| {
-                let now = cx.background_executor().now();
-                let before = app.inline.visibility.sample(now).0;
-                app.form_hover_changed(app.inline.form_epoch, true, window, cx);
-                assert_eq!(app.inline.visibility.sample(now).0, before);
-                assert!(!app.inline.closing);
-            })
-        });
-        executor.advance_clock(INLINE_FADE_IN);
-        cx.update(|window, cx| {
-            view.update(cx, |app, cx| {
-                app.form_hover_changed(app.inline.form_epoch, false, window, cx);
-            })
-        });
-        executor.advance_clock(INLINE_FADE_OUT);
-        cx.update(|window, _| window.refresh());
-        cx.update(|_, cx| assert!(view.read(cx).inline.form.is_none()));
-        cx.update(|window, cx| {
-            view.update(cx, |app, cx| {
-                app.open_inline("work", Some(0), window, cx);
-                app.reduce_motion = true;
-                app.form_hover_changed(app.inline.form_epoch, true, window, cx);
-                app.form_hover_changed(app.inline.form_epoch, false, window, cx);
-                assert!(app.inline.form.is_none());
-            })
-        });
-    }
-
-    #[gpui::test]
-    fn a_spanning_item_moves_its_unfocused_form_to_the_hovered_page(cx: &mut TestAppContext) {
-        cx.update(gpui_component::init);
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("spanning.json");
-        let highlights = vec![
-            "A long achievement with enough words to wrap across the page and preserve its editable item identity.";
-            35
-        ];
-        let resume = serde_json::json!({
-            "basics": {"name": "A"},
-            "work": [{"name": "B", "highlights": highlights}]
-        });
-        std::fs::write(&path, serde_json::to_vec(&resume).unwrap()).unwrap();
-        let model = AppModel::load(Some(&path)).unwrap();
-        let layout = resume_one_core::layout::layout_with_theme(
-            &model.content,
-            resume_one_core::render::Language::Zh,
-            &model.applied_theme().manifest,
-        )
-        .unwrap();
-        let pages = layout
-            .pages
-            .iter()
-            .enumerate()
-            .filter_map(|(page, elements)| {
-                elements
-                    .iter()
-                    .any(|element| matches!(element,
-                        resume_one_core::layout::LayoutElement::Text(text)
-                            if text.target.is_some_and(|target| target.section == "work" && target.index == Some(0))
-                    ))
-                    .then_some(page)
-            })
-            .collect::<Vec<_>>();
-        assert!(pages.len() > 1, "test item must actually span pages");
-        let first = pages[0];
-        let next = pages[1];
-        let (view, cx) = cx.add_window_view(|_, cx| ResumeOne::new(model, cx));
-        cx.update(|window, cx| {
-            view.update(cx, |app, cx| {
-                app.open_inline("work", Some(0), window, cx);
-                app.inline.form.as_mut().unwrap().page = Some(first);
-                let epoch = app.inline.form_epoch;
-                app.schedule_inline("work", Some(0), next, window, cx);
-                assert_eq!(app.inline.form.as_ref().unwrap().page, Some(next));
-                assert_eq!(
-                    app.inline.form_epoch, epoch,
-                    "same item must not rebuild its fields"
-                );
-            });
+        cx.update(|_, cx| assert!(view.read(cx).inline_matches("work", Some(0))));
+        cx.simulate_click(outside, Modifiers::none());
+        cx.update(|_, cx| {
+            let app = view.read(cx);
+            assert!(app.inline.form.is_none());
+            assert!(app.files.open);
         });
     }
 
@@ -2771,7 +2160,6 @@ mod tests {
         let view = child.borrow_mut().take().unwrap();
         cx.update(|window, cx| {
             view.update(cx, |app, cx| {
-                app.inline.paper_hovered = Some(0);
                 app.open_inline("basics", None, window, cx);
             })
         });
@@ -2881,7 +2269,6 @@ mod tests {
         let view = child.borrow_mut().take().unwrap();
         cx.update(|window, cx| {
             view.update(cx, |app, cx| {
-                app.inline.paper_hovered = Some(0);
                 app.open_inline("skills", Some(0), window, cx);
             })
         });
@@ -3003,31 +2390,6 @@ mod tests {
         let paper_before = cx.debug_bounds("resume-paper").unwrap();
         let right_before = cx.debug_bounds("module-panel").unwrap();
         let header = cx.debug_bounds("preview-basics").unwrap();
-        cx.simulate_mouse_move(
-            point(header.left() + px(10.0), header.top() + px(10.0)),
-            None,
-            Modifiers::none(),
-        );
-        executor.advance_clock(Duration::from_millis(200));
-        cx.run_until_parked();
-        let form = cx.debug_bounds("inline-form").unwrap();
-        cx.simulate_mouse_move(
-            point(form.left() + px(15.0), form.top() + px(30.0)),
-            None,
-            Modifiers::none(),
-        );
-        cx.run_until_parked();
-        cx.update(|_, cx| assert!(view.read(cx).inline.form.is_some()));
-        executor.advance_clock(INLINE_FADE_IN);
-        cx.update(|window, _| window.refresh());
-        cx.simulate_mouse_move(point(px(20.0), px(100.0)), None, Modifiers::none());
-        cx.run_until_parked();
-        cx.update(|_, cx| assert!(view.read(cx).inline.form.is_some()));
-        cx.update(|_, cx| assert!(view.read(cx).inline.closing));
-        executor.advance_clock(INLINE_FADE_OUT);
-        cx.run_until_parked();
-        cx.update(|window, _| window.refresh());
-        cx.update(|_, cx| assert!(view.read(cx).inline.form.is_none()));
         cx.update(|window, cx| window.focus(&view.read(cx).focus));
         // Tab through the toolbar, including both view choices, to the first form.
         cx.simulate_keystrokes("tab tab tab tab tab tab tab enter");

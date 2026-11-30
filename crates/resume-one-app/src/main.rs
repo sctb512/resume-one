@@ -1403,9 +1403,10 @@ impl Render for ResumeOne {
             .on_action(cx.listener(Self::quit))
             .on_action(cx.listener(Self::check_updates))
             .bg(color(style.colors.canvas))
-            .when(self.inline.form.is_some(), |view| {
-                view.child(self.inline_pointer_events(cx))
-            })
+            .when(
+                self.inline.form.is_some() || self.inline.dismissed_on_press || show_original,
+                |view| view.child(self.inline_pointer_events(cx)),
+            )
             .child(self.toolbar(cx))
             .child(
                 div()

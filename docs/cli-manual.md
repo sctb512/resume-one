@@ -123,3 +123,9 @@ Provide up to eight absolute dependency directories. The tool tracks exact expor
 `componentContent` maps the supported container of the pinned core Section after checking the actual binding, file hash and input shape. It preserves children and blockers. `wrapperContentLowered` does not certify styles or descendants. See [Shared Components](../spec/theme-shared-components-v1.md).
 
 With `--fixture`, `contentEvaluation` produces an unstyled tree for the supplied, schema-valid public sample. It can preserve conditions, arrays, null and missing values, and the supported domains of Section, SectionTitle, DateRange and ContactInfo. Failed entries have no partial tree. This command can report the supplied sample text, so use public or redacted data. Content evaluation does not establish CSS, pagination, visual fidelity or complete migration. See [Content Evaluation](../spec/theme-content-evaluation-v1.md).
+
+### Preserve a Word template collection for migration
+
+From a source checkout, `python3 tools/docx/import_source.py --source /absolute/docx-directory --out /absolute/new-source` imports DOCX originals and matches their supplied reference images. It requires Python 3.10 or later with the standard library. The output is a separate staging collection with package-part hashes, native text locators, font references, page geometry and an acceptance status for each template. Existing output is rejected. Import is atomic and the originals retain their exact bytes.
+
+`source.json` describes the imported collection. `index.json` remains empty until app-compatible rendering, JSON bindings, fonts and visual comparisons pass. An imported DOCX is not yet an accepted Resume One theme. This helper does not download fonts, render Word documents or publish a GitHub source.

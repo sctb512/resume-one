@@ -183,3 +183,9 @@ resume-one-theme-migrate --source /absolute/theme --inspect --template-entry src
 `--fixture` 是显式读取简历内容的开关，必须同时选择模板入口；不自动使用包里的示例。输出会包含样例文本，请使用公开/脱敏文件并保护报告。文件不超过 1 MiB，须通过内置 JSON Resume schema 校验；不会修改文件或把样式写回 JSON。
 
 `contentEvaluation` 输出保留条件、列表、缺失/null 区别的未排版内容树，并支持固定来源 Section、SectionTitle、DateRange、ContactInfo 的有限域。错误不输出部分树，不用空内容顶替。`contentEvaluated:true` 只针对本次样例，不能当成主题已经迁移、CSS/分页已恢复或视觉验收通过；`--require-complete` 仍拒绝未完成主题。类型、来源与资源限制见[内容求值协议](../spec/theme-content-evaluation-v1.zh-CN.md)。
+
+### 为迁移保留 Word 模板集合
+
+在源码目录运行 `python3 tools/docx/import_source.py --source /absolute/docx-directory --out /absolute/new-source`，可导入 DOCX 原稿并匹配配套预览图。需要 Python 3.10 或更高版本及标准库。输出为独立的待迁移集合，记录每个模板的文件部件哈希、原生文本位置、字体引用、页面尺寸和验收状态。已有目标会被拒绝。导入以整体方式完成，原稿字节保持一致。
+
+`source.json` 描述导入集合。应用可用渲染、JSON 字段绑定、字体和视觉比对通过后，才能向 `index.json` 加入主题。导入原稿尚不等于可在简里使用的主题。此辅助工具不会下载字体、渲染 Word 或发布 GitHub 来源。

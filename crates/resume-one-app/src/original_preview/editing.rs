@@ -164,6 +164,23 @@ fn draft(before: &str, message: &Value) -> Option<Result<String, String>> {
 }
 
 impl ResumeOne {
+    pub(crate) fn sync_original_edit_palette(&mut self) {
+        let Some(desktop) = &self.original_preview.desktop else {
+            return;
+        };
+        let token = self.original_preview.painted_token.unwrap_or(0);
+        let palette = crate::inline_ui::form_palette_json(self.shell_style()).to_string();
+        if self.original_edit_palette.as_ref() == Some(&(token, palette.clone())) {
+            return;
+        }
+        if desktop
+            .evaluate(&format!("window.jianliPalette?.({palette})"))
+            .is_ok()
+        {
+            self.original_edit_palette = Some((token, palette));
+        }
+    }
+
     pub(super) fn edit_original_field(
         &mut self,
         message: &str,
@@ -254,7 +271,16 @@ impl ResumeOne {
         };
         if let Some(desktop) = &self.original_preview.desktop {
             let result = serde_json::to_string(&result).expect("result");
-            let _ = desktop.evaluate(&format!("jianliEditResult({session}, {result})"));
+            let field = format!(
+                "{}:{}",
+                message["field"].as_str().unwrap_or(""),
+                message["index"]
+                    .as_u64()
+                    .map(|i| i.to_string())
+                    .unwrap_or_default()
+            );
+            let field = serde_json::to_string(&field).expect("field");
+            let _ = desktop.evaluate(&format!("jianliEditResult({session}, {result}, {field})"));
         }
     }
 }

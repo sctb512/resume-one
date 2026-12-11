@@ -202,12 +202,17 @@ function openEdit(region, point) {
   optional.append(extra);
   const work = edited.section === "work";
   const optionalWork = key => ["location", "url", "description"].includes(key);
+  const optionalField = key => work ? optionalWork(key)
+    : edited.section === "basics" ? ["image","location.address","location.postalCode","location.countryCode","location.region"].includes(key)
+    : edited.section === "education" && ["url","score"].includes(key);
   const fields = work
     ? [...edited.fields.filter(field => !optionalWork(field.key)), ...edited.fields.filter(field => optionalWork(field.key))]
     : edited.fields;
   for (const field of fields) {
     const label = document.createElement("label");
-    label.append(document.createTextNode(field.label + (field.index === null ? "" : " " + (field.index + 1))));
+    const caption = document.createElement("span");
+    caption.textContent = field.label + (field.index === null ? "" : " " + (field.index + 1));
+    label.append(caption);
     const input = document.createElement(field.long ? "textarea" : "input");
     label.classList.toggle("wide", field.long);
     input.value = field.value;
@@ -215,8 +220,15 @@ function openEdit(region, point) {
     input.maxLength = 48 * 1024;
     input.dataset.field = fieldId(field);
     if (field.readOnly) input.placeholder = document.documentElement.lang === "en" ? "Edit in JSON view" : "在 JSON 视图中编辑";
-    label.append(input);
-    (work && optionalWork(field.key) && !field.value ? extra : editFields).append(label);
+    const error = document.createElement("span");
+    error.className = "field-error";
+    error.id = "field-error-" + editFields.querySelectorAll("input,textarea").length + "-" + extra.childElementCount;
+    error.setAttribute("aria-live", "polite");
+    caption.id = error.id + "-label";
+    input.setAttribute("aria-labelledby", caption.id);
+    input.setAttribute("aria-describedby", error.id);
+    label.append(input, error);
+    (optionalField(field.key) && !field.value ? extra : editFields).append(label);
     const queue = composing => {
       if (!edited || openedSession !== session) return;
       const id = fieldId(field);
@@ -336,6 +348,17 @@ window.jianliEditEnabled = enabled => {
   editHit.hidden = !enabled || !current;
   if (!enabled) closeEdit();
 };
-window.jianliEditResult = (forSession, error) => {
-  if (forSession === session) editError.textContent = error || "";
+window.jianliEditResult = (forSession, error, field) => {
+  if (forSession !== session) return;
+  const input = [...editFields.querySelectorAll("input,textarea")].find(input => input.dataset.field === field);
+  if (!input) { editError.textContent = error || ""; return; }
+  input.setAttribute("aria-invalid", String(Boolean(error)));
+  input.closest("label").querySelector(".field-error").textContent = error || "";
+  editError.textContent = editFields.querySelector('[aria-invalid="true"]')
+    ? (document.documentElement.lang === "en" ? "Review the highlighted fields" : "请修正标记的字段") : "";
+};
+window.jianliPalette = palette => {
+  for (const [role,color] of Object.entries(palette)) {
+    if (/^#[0-9a-f]{6}$/i.test(color)) editPanel.style.setProperty("--form-" + role, color);
+  }
 };

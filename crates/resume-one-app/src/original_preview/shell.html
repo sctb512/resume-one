@@ -38,17 +38,17 @@
     max-width: 640px;
     max-height: min(390px, 72vh);
     margin-inline: auto;
-    overflow: auto;
-    border: 1px solid #22322a24;
+    overflow: hidden;
+    border: 1px solid var(--form-line, #22322a24);
     border-radius: 11px;
-    background: #fcfbf7;
-    color: #20302a;
-    box-shadow: 0 16px 44px #17221b29, 0 3px 10px #17221b14;
+    background: var(--form-surface, #fcfbf7);
+    color: var(--form-ink, #20302a);
+    box-shadow: 0 4px 18px #0000001f;
     font: 13px/1.5 -apple-system, "Microsoft YaHei", system-ui, sans-serif;
     opacity: 0;
     visibility: hidden;
-    transform: translateY(-4px);
-    transition: opacity .12s ease, transform .16s ease, visibility .12s;
+    transform: none;
+    transition: opacity .16s ease, visibility .16s;
   }
   #edit-panel.shown { opacity: 1; visibility: visible; transform: translateY(0); }
   #edit-panel header {
@@ -57,9 +57,9 @@
     justify-content: space-between;
     gap: 12px;
     padding: 12px 16px 10px;
-    border-bottom: 1px solid #22322a18;
+    border-bottom: 1px solid var(--form-line, #22322a18);
   }
-  #edit-panel h2 { margin: 0; font-size: 15px; font-weight: 650; }
+  #edit-panel h2 { margin: 0; font-size: 14px; font-weight: 600; }
   #edit-panel button {
     border: 0;
     border-radius: 5px;
@@ -70,31 +70,35 @@
     width: 28px;
     cursor: pointer;
   }
-  #edit-panel button:hover { background: #22322a0d; }
+  #edit-panel button:hover { background: var(--form-focus, #22322a0d); }
   #edit-panel .fields {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 174px), 1fr));
     gap: 10px 14px;
     padding: 14px 16px;
   }
-  #edit-panel label { display: grid; gap: 4px; color: #4c5d53; min-width: 0; }
+  #edit-panel label { display: grid; gap: 4px; color: var(--form-muted, #4c5d53); min-width: 0; }
   #edit-panel details { grid-column: 1 / -1; }
-  #edit-panel details summary { cursor: pointer; color: #375a4c; padding: 4px 0; }
+  #edit-panel details summary { cursor: pointer; color: var(--form-accent, #375a4c); padding: 4px 0; }
   #edit-panel details .fields { padding: 8px 0 0; }
+  #edit-panel > .fields { max-height: min(300px, calc(72vh - 100px)); overflow: auto; }
+  #edit-panel .field-error { color: var(--form-error, #913c36); font-size: 12px; }
+  #edit-panel .field-error:empty { display:none; }
+  #edit-panel [aria-invalid="true"] { border-color: var(--form-error, #913c36); }
   #edit-panel .wide { grid-column: 1 / -1; }
   #edit-panel :is(input,textarea) {
     box-sizing: border-box;
-    border: 1px solid #22322a29;
+    border: 1px solid var(--form-line, #22322a29);
     border-radius: 6px;
     padding: 6px 8px;
     width: 100%;
-    background: #fffefa;
-    color: #20302a;
+    background: var(--form-field, #fffefa);
+    color: var(--form-ink, #20302a);
     font: inherit;
   }
-  #edit-panel :is(input,textarea):focus-visible { outline: 2px solid #52756b; outline-offset: 1px; }
+  #edit-panel :is(input,textarea):focus-visible { outline: 2px solid var(--form-accent, #52756b); outline-offset: 1px; }
   #edit-panel textarea { resize: vertical; min-height: 4em; }
-  #edit-panel .error { margin: 0 16px 12px; color: #913c36; }
+  #edit-panel .error { margin: 0 16px 12px; color: var(--form-error, #913c36); }
   #edit-panel .error:empty { display: none; }
   @media (prefers-reduced-motion: reduce) {
     #edit-panel { transition: none; }

@@ -77,6 +77,15 @@ struct FormPalette {
     accent: resume_one_core::theme_style::Rgb,
 }
 
+pub(super) fn form_palette_json(
+    style: &resume_one_core::theme_style::ThemeStyle,
+) -> serde_json::Value {
+    let p = FormPalette::new(style);
+    serde_json::json!({"surface":p.surface.hex(),"field":p.field.hex(),"focus":p.focus.hex(),"line":p.line.hex(),
+        "ink":p.ink.hex(),"muted":p.muted.hex(),"accent":p.accent.hex(),
+        "error":crate::chrome::readable_on(style.colors.seal,p.surface).hex()})
+}
+
 impl FormPalette {
     fn new(style: &resume_one_core::theme_style::ThemeStyle) -> Self {
         let c = style.colors;
@@ -950,6 +959,11 @@ impl ResumeOne {
     ) {
         // Escape is also bound at the workspace scope. Dismiss transient menus
         // first, regardless of registration order, before touching edit state.
+        if self.online.sources_open {
+            self.online.sources_open = false;
+            cx.notify();
+            return;
+        }
         if self.export_menu_open {
             self.export_menu_open = false;
             cx.notify();
@@ -957,6 +971,15 @@ impl ResumeOne {
         }
         if self.files.open {
             self.files.open = false;
+            cx.notify();
+            return;
+        }
+        if self.theme_list_focus.contains_focused(window, cx) {
+            self.hovered_theme = None;
+            self.online.clear_hover();
+            self.theme_hover_generation += 1;
+            self.theme_hover_candidate = None;
+            window.focus(&self.focus);
             cx.notify();
             return;
         }
@@ -1080,12 +1103,12 @@ impl ResumeOne {
             .overflow_y_scroll()
             .track_scroll(&scroll)
             .px(px(20.))
-            .py(px(18.));
+            .py(px(16.));
         let mut text_fields = div()
             .grid()
             .grid_cols(if width >= 440. { 2 } else { 1 })
-            .gap_x(px(18.))
-            .gap_y(px(14.));
+            .gap_x(px(16.))
+            .gap_y(px(12.));
         let mut ordered: Vec<_> = form
             .fields
             .iter()
@@ -1094,7 +1117,18 @@ impl ResumeOne {
         ordered.sort_by_key(|field| field_order(&form.section, field.key));
         let mut optional_fields = Vec::new();
         for field in ordered {
-            if form.section == "work" && matches!(field.key, "location" | "url" | "description") {
+            if (form.section == "work" && matches!(field.key, "location" | "url" | "description"))
+                || (form.section == "basics"
+                    && matches!(
+                        field.key,
+                        "image"
+                            | "location.address"
+                            | "location.postalCode"
+                            | "location.countryCode"
+                            | "location.region"
+                    ))
+                || (form.section == "education" && matches!(field.key, "url" | "score"))
+            {
                 optional_fields.push(field);
                 continue;
             }
@@ -1159,6 +1193,24 @@ impl ResumeOne {
                             div()
                                 .id(gpui::SharedString::from(remove_selector.clone()))
                                 .debug_selector(move || remove_selector.clone())
+                                .tab_index(0)
+                                .tab_stop(!retiring)
+                                .focus(|v| v.bg(color(palette.focus)))
+                                .tooltip(|window, cx| {
+                                    gpui_component::tooltip::Tooltip::new(tr("删除条目"))
+                                        .build(window, cx)
+                                })
+                                .on_key_down(cx.listener(move |this, event, window, cx| {
+                                    if !retiring && crate::chrome::activation_key(event) {
+                                        cx.stop_propagation();
+                                        this.inline_list_structure(
+                                            key,
+                                            StringListChange::Remove { index },
+                                            window,
+                                            cx,
+                                        );
+                                    }
+                                }))
                                 .cursor_pointer()
                                 .size(px(28.))
                                 .flex()
@@ -1282,6 +1334,23 @@ impl ResumeOne {
                                 div()
                                     .id(gpui::SharedString::from(selector.clone()))
                                     .debug_selector(move || selector.clone())
+                                    .tab_index(0)
+                                    .tab_stop(!retiring)
+                                    .focus(|v| v.bg(color(palette.focus)))
+                                    .tooltip(|window, cx| {
+                                        gpui_component::tooltip::Tooltip::new(tr("删除条目"))
+                                            .build(window, cx)
+                                    })
+                                    .on_key_down(cx.listener(move |this, event, window, cx| {
+                                        if !retiring && crate::chrome::activation_key(event) {
+                                            cx.stop_propagation();
+                                            this.inline_profile_structure(
+                                                ProfileChange::Remove { index },
+                                                window,
+                                                cx,
+                                            );
+                                        }
+                                    }))
                                     .cursor_pointer()
                                     .size(px(28.))
                                     .flex()
@@ -1422,8 +1491,8 @@ impl ResumeOne {
                                                     .gap(px(3.))
                                                     .child(
                                                         div()
-                                                            .font_family(crate::chrome::SERIF)
-                                                            .text_size(px(16.))
+                                                            .font_family(crate::chrome::SANS)
+                                                            .text_size(px(14.))
                                                             .text_color(color(palette.title))
                                                             .child(label(&form.section).to_owned()),
                                                     )
@@ -1508,7 +1577,11 @@ impl ResumeOne {
                                             style.colors.seal,
                                             palette.surface,
                                         )))
-                                        .child(message),
+                                        .child(if self.can_fix_issues_in_inline_form() {
+                                            tr("请修正标记的字段").to_owned()
+                                        } else {
+                                            message
+                                        }),
                                 )
                             }),
                     ),
@@ -1531,6 +1604,18 @@ impl ResumeOne {
         div()
             .id(gpui::SharedString::from(selector.clone()))
             .debug_selector(move || selector.clone())
+            .tab_index(0)
+            .tab_stop(!retiring)
+            .focus(|v| v.bg(color(FormPalette::new(&self.active_style()).focus)))
+            .tooltip(|window, cx| {
+                gpui_component::tooltip::Tooltip::new(tr("新增条目")).build(window, cx)
+            })
+            .on_key_down(cx.listener(move |this, event, window, cx| {
+                if !retiring && crate::chrome::activation_key(event) {
+                    cx.stop_propagation();
+                    this.inline_list_structure(key, StringListChange::Insert { index }, window, cx);
+                }
+            }))
             .h(px(24.0))
             .rounded(px(6.))
             .hover(|v| v.bg(color(FormPalette::new(&self.active_style()).focus)))
@@ -1571,9 +1656,10 @@ impl ResumeOne {
                         })
                     })
                 });
-        let error_color = crate::chrome::readable_on(style.colors.seal, palette.field);
+        let error_color = crate::chrome::readable_on(style.colors.seal, palette.surface);
         let focus = input.read(cx).focus_handle(cx);
-        div()
+        let error_selector = format!("{selector}-error");
+        let field_view = div()
             .on_children_prepainted(move |children, window, cx| {
                 if retiring || !input.read(cx).focus_handle(cx).is_focused(window) {
                     return;
@@ -1619,7 +1705,24 @@ impl ResumeOne {
                     .py(px(6.))
                     .disabled(retiring)
                     .tab_index(if retiring { -1 } else { 0 }),
-            )
+            );
+        div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(field_view)
+            .when(invalid, |view| {
+                view.child(
+                    div()
+                        .id(gpui::SharedString::from(error_selector.clone()))
+                        .debug_selector(move || error_selector.clone())
+                        .text_size(px(12.))
+                        .text_color(color(error_color))
+                        .child(inline_issue_message(field.key)),
+                )
+            })
     }
 
     fn inline_profile_add(
@@ -1635,6 +1738,18 @@ impl ResumeOne {
         div()
             .id(gpui::SharedString::from(selector.clone()))
             .debug_selector(move || selector.clone())
+            .tab_index(0)
+            .tab_stop(!retiring)
+            .focus(|v| v.bg(color(FormPalette::new(&self.active_style()).focus)))
+            .tooltip(|window, cx| {
+                gpui_component::tooltip::Tooltip::new(tr("新增条目")).build(window, cx)
+            })
+            .on_key_down(cx.listener(move |this, event, window, cx| {
+                if !retiring && crate::chrome::activation_key(event) {
+                    cx.stop_propagation();
+                    this.inline_profile_structure(ProfileChange::Insert { index }, window, cx);
+                }
+            }))
             .h(px(24.0))
             .flex()
             .justify_center()
@@ -2391,8 +2506,23 @@ mod tests {
         let right_before = cx.debug_bounds("module-panel").unwrap();
         let header = cx.debug_bounds("preview-basics").unwrap();
         cx.update(|window, cx| window.focus(&view.read(cx).focus));
-        // Tab through the toolbar, including both view choices, to the first form.
-        cx.simulate_keystrokes("tab tab tab tab tab tab tab enter");
+        // Find the PreviewItem action without assuming a toolbar tab count.
+        let mut reached = false;
+        for _ in 0..80 {
+            cx.simulate_keystrokes("tab");
+            reached = cx.update(|window, cx| {
+                window
+                    .available_actions(cx)
+                    .iter()
+                    .any(|action| action.as_any().is::<OpenInline>())
+            });
+            if reached {
+                break;
+            }
+        }
+        assert!(reached, "document entry is keyboard reachable");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
         cx.update(|window, cx| assert!(view.read(cx).inline_focused(window, cx)));
         cx.simulate_keystrokes("escape");
         executor.advance_clock(INLINE_FADE_OUT);

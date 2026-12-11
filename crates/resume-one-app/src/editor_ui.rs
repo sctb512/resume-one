@@ -98,8 +98,17 @@ pub(super) fn register(cx: &mut App) {
         KeyBinding::new(&format!("{modifier}-/"), ToggleSource, Some("ResumeOne")),
         KeyBinding::new(&format!("{modifier}-s"), Save, Some("ResumeOne")),
         KeyBinding::new(&format!("{modifier}-shift-s"), SaveAs, Some("ResumeOne")),
-        KeyBinding::new("alt-shift-f", FormatJson, Some("ResumeJson")),
-        KeyBinding::new(&format!("{modifier}-f"), SearchJson, Some("ResumeOne")),
+        KeyBinding::new(&format!("{modifier}-f"), FormatJson, Some("ResumeOne")),
+        KeyBinding::new(
+            &format!("{modifier}-f"),
+            FormatJson,
+            Some("ResumeJson > Input"),
+        ),
+        KeyBinding::new(
+            &format!("{modifier}-shift-f"),
+            SearchJson,
+            Some("ResumeOne"),
+        ),
     ]);
 }
 
@@ -381,7 +390,11 @@ impl ResumeOne {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.source_mode || self.recovery_pending || self.theme_manager_open {
+        if !self.source_mode
+            || self.recovery_pending
+            || self.theme_manager_open
+            || self.appearance_editor.is_some()
+        {
             return;
         }
         if let Some(editor) = &self.editor
@@ -404,7 +417,14 @@ impl ResumeOne {
         let Some(editor) = &mut self.editor else {
             return;
         };
-        if editor.input.read(cx).is_composing() {
+        if editor.input.read(cx).is_composing()
+            || (self.appearance_editor.is_some()
+                && !editor
+                    .input
+                    .read(cx)
+                    .focus_handle(cx)
+                    .contains_focused(window, cx))
+        {
             return;
         }
         let formatted = match editor.buffer.formatted() {
@@ -1153,10 +1173,6 @@ impl ResumeOne {
             format!("草稿备份失败：{error}")
         } else if let Some(issue) = editor.buffer.issues().first() {
             diagnostic_message(issue)
-        } else if editor.saving {
-            tr("保存中…").into()
-        } else if editor.buffer.is_dirty() {
-            tr("未保存").into()
         } else {
             "".into()
         };
@@ -1164,6 +1180,18 @@ impl ResumeOne {
         div()
             .id("resume-json-editor")
             .key_context("ResumeJson")
+            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                let modifiers = event.keystroke.modifiers;
+                let primary = if cfg!(target_os = "macos") {
+                    modifiers.platform
+                } else {
+                    modifiers.control
+                };
+                if primary && !modifiers.shift && !modifiers.alt && event.keystroke.key == "f" {
+                    this.format_json(&FormatJson, window, cx);
+                    cx.stop_propagation();
+                }
+            }))
             .debug_selector(|| "resume-json-editor".into())
             .flex_1()
             .min_w_0()
@@ -1239,6 +1267,20 @@ impl ResumeOne {
             })
     }
 
+    pub(super) fn reveal_source_issue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let issue = self
+            .editor
+            .as_ref()
+            .and_then(|editor| editor.buffer.issues().first())
+            .cloned();
+        if !self.source_mode {
+            self.toggle_source(&ToggleSource, window, cx);
+        }
+        if let Some(issue) = issue {
+            self.locate_source_issue(&issue, window, cx);
+        }
+    }
+
     fn locate_source_issue(
         &mut self,
         issue: &resume_one_core::Diagnostic,
@@ -1287,7 +1329,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn toolbar_switch_and_find_keep_an_unmodified_file_clean(cx: &mut gpui::TestAppContext) {
+    fn shortcut_views_find_and_format_keep_file_clean_until_explicit_save(
+        cx: &mut gpui::TestAppContext,
+    ) {
         use super::*;
         use crate::model::AppModel;
         cx.update(|cx| {
@@ -1313,15 +1357,22 @@ mod tests {
         let view = child.borrow_mut().take().unwrap();
         cx.simulate_resize(gpui::size(px(720.), px(480.)));
         cx.update(|window, _| window.refresh());
-        let json = cx.debug_bounds("view-json").expect("visible JSON switch");
-        cx.simulate_click(json.center(), gpui::Modifiers::none());
+        assert!(cx.debug_bounds("view-json").is_none());
+        assert!(cx.debug_bounds("view-paper").is_none());
+        assert!(cx.debug_bounds("format-json").is_none());
+        cx.update(|window, cx| window.focus(&view.read(cx).focus));
+        cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+            "cmd-/"
+        } else {
+            "ctrl-/"
+        });
         cx.run_until_parked();
         let modifier = if cfg!(target_os = "macos") {
             "cmd"
         } else {
             "ctrl"
         };
-        cx.simulate_keystrokes(&format!("{modifier}-f"));
+        cx.simulate_keystrokes(&format!("{modifier}-shift-f"));
         cx.run_until_parked();
         cx.update(|window, cx| {
             let app = view.read(cx);
@@ -1332,7 +1383,7 @@ mod tests {
             assert!(!editor.buffer.is_dirty());
         });
         cx.simulate_keystrokes("escape");
-        cx.simulate_keystrokes("alt-shift-f");
+        cx.simulate_keystrokes(&format!("{modifier}-f"));
         cx.run_until_parked();
         cx.update(|_, cx| {
             let editor = view.read(cx).editor.as_ref().unwrap();
@@ -1347,8 +1398,8 @@ mod tests {
         cx.simulate_keystrokes(&format!("{modifier}-shift-z"));
         cx.run_until_parked();
         cx.update(|_, cx| assert!(view.read(cx).editor.as_ref().unwrap().buffer.is_dirty()));
-        let paper = cx.debug_bounds("view-paper").expect("visible paper switch");
-        cx.simulate_click(paper.center(), gpui::Modifiers::none());
+        cx.update(|window, cx| window.focus(&view.read(cx).focus));
+        cx.simulate_keystrokes(&format!("{modifier}-/"));
         cx.run_until_parked();
         cx.update(|_, cx| assert!(!view.read(cx).source_mode));
         assert_eq!(std::fs::read_to_string(path).unwrap(), original);

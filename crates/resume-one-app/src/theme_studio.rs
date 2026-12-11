@@ -1343,8 +1343,8 @@ impl Render for ThemeEditor {
                             .gap_1()
                             .child(
                                 div()
-                                    .text_size(px(17.))
-                                    .font_family(chrome::SERIF)
+                                    .text_size(px(14.))
+                                    .font_family(chrome::SANS)
                                     .child(tr("编辑主题")),
                             )
                             .child(
@@ -1582,6 +1582,7 @@ impl ResumeOne {
         {
             return;
         }
+        self.capture_inspector_return();
         self.close_inline(window, cx);
         self.clear_inline();
         self.cancel_insertion();
@@ -1692,6 +1693,7 @@ impl ResumeOne {
         if self.theme_draft.take().is_some() {
             self.model.theme_epoch = self.model.theme_epoch.wrapping_add(1);
         }
+        self.restore_inspector_return();
         self.focus_current(window, cx);
         cx.notify();
     }

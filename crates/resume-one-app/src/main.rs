@@ -12,6 +12,8 @@ mod legacy_community;
 mod model;
 mod motion;
 mod original_preview;
+#[cfg(test)]
+mod polish_tests;
 mod preview_ui;
 mod source_gutter;
 mod structure_ui;
@@ -110,6 +112,14 @@ struct ResumeOne {
     theme_scroll: ScrollHandle,
     theme_search: Option<gpui::Entity<gpui_component::input::InputState>>,
     theme_query: String,
+    theme_list_focus: FocusHandle,
+    theme_focus_handles: RefCell<std::collections::HashMap<String, FocusHandle>>,
+    theme_keyboard_index: usize,
+    theme_source_highlight: usize,
+    theme_source_focus: FocusHandle,
+    theme_source_scroll: ScrollHandle,
+    inspector_return: Option<(Option<String>, gpui::Point<gpui::Pixels>)>,
+    module_scroll: ScrollHandle,
     hovered_section: Option<(String, usize)>,
     hovered_item: Option<(String, usize, usize)>,
     insertion_before: Option<Option<String>>,
@@ -122,6 +132,7 @@ struct ResumeOne {
     inline: inline_ui::InlineUi,
     preview: preview_ui::PreviewState,
     original_preview: original_preview::OriginalPreviewState,
+    original_edit_palette: Option<(u64, String)>,
 }
 
 impl ResumeOne {
@@ -180,6 +191,14 @@ impl ResumeOne {
             theme_scroll: ScrollHandle::new(),
             theme_search: None,
             theme_query: String::new(),
+            theme_list_focus: cx.focus_handle(),
+            theme_focus_handles: RefCell::new(std::collections::HashMap::new()),
+            theme_keyboard_index: 0,
+            theme_source_highlight: 0,
+            theme_source_focus: cx.focus_handle().tab_stop(true),
+            theme_source_scroll: ScrollHandle::new(),
+            inspector_return: None,
+            module_scroll: ScrollHandle::new(),
             hovered_section: None,
             hovered_item: None,
             insertion_before: None,
@@ -192,6 +211,7 @@ impl ResumeOne {
             inline: inline_ui::InlineUi::default(),
             preview: preview_ui::PreviewState::new(cx),
             original_preview: Default::default(),
+            original_edit_palette: None,
         }
     }
     fn active_style(&self) -> ThemeStyle {
@@ -266,6 +286,8 @@ impl ResumeOne {
         let accent = color(palette.accent);
         let mut list = div()
             .id("theme-list")
+            .track_focus(&self.theme_list_focus)
+            .tab_stop(false)
             .flex()
             .flex_col()
             .px_2()
@@ -310,8 +332,23 @@ impl ResumeOne {
             let reveal_identity = identity.clone();
             let can_reveal = theme.path.is_some();
             let menu_focus = self.focus.clone();
+            let row_focus = self.theme_row_focus(&identity, cx);
+            let full_name = theme.manifest.localized_name(&locale).to_owned();
             let row = div()
                 .id(("theme", index))
+                .track_focus(
+                    &row_focus
+                        .clone()
+                        .tab_index(0)
+                        .tab_stop(row_index == self.theme_keyboard_index),
+                )
+                .focus(|row| row.border_color(accent))
+                .tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(full_name.clone()).build(window, cx)
+                })
+                .on_key_down(cx.listener(move |this, event, window, cx| {
+                    this.theme_list_key(row_index, event, window, cx)
+                }))
                 .debug_selector(|| format!("theme-{index}"))
                 .flex()
                 .flex_none()
@@ -321,8 +358,9 @@ impl ResumeOne {
                 .gap_3()
                 .px(px(9.))
                 .py(px(10.))
-                .border_b_1()
-                .border_color(color(palette.line))
+                .border_1()
+                .border_color(gpui::transparent_black())
+                .rounded(px(6.))
                 .cursor_pointer()
                 .when(selected, |row| row.bg(color(palette.soft)))
                 .when(!selected, |row| row.hover(|row| row.border_color(accent)))
@@ -348,9 +386,9 @@ impl ResumeOne {
                         .gap(px(7.))
                         .child(
                             div()
-                                .font_family(chrome::SERIF)
-                                .text_size(px(15.0))
-                                .truncate()
+                                .font_family(chrome::SANS)
+                                .text_size(px(13.0))
+                                .line_clamp(2)
                                 .text_color(if selected { accent } else { color(palette.ink) })
                                 .child(theme.manifest.localized_name(&locale).to_owned()),
                         )
@@ -468,7 +506,7 @@ impl ResumeOne {
                     .pb_3()
                     .child(
                         div()
-                            .h(px(63.))
+                            .h(px(56.))
                             .flex_none()
                             .items_center()
                             .px(px(18.))
@@ -616,6 +654,65 @@ impl ResumeOne {
             }))
     }
 
+    fn structure_control(
+        &self,
+        selector: String,
+        title: String,
+        glyph: String,
+        edit: StructureEdit,
+        wide: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let palette = chrome::Palette::new(self.shell_style());
+        let keyboard_edit = edit.clone();
+        let removal = matches!(&edit, StructureEdit::RemoveItem { .. });
+        let glyph = if wide && removal {
+            glyph.trim_end_matches("  −").to_owned()
+        } else {
+            glyph
+        };
+        div()
+            .id(gpui::SharedString::from(selector.clone()))
+            .debug_selector(move || selector.clone())
+            .tab_index(0)
+            .tab_stop(true)
+            .cursor_pointer()
+            .h(px(32.))
+            .when(!wide, |view| view.w(px(28.)).justify_center())
+            .when(wide, |view| view.ml_4().px_2().justify_between())
+            .flex()
+            .items_center()
+            .gap_1()
+            .rounded(px(6.))
+            .text_size(px(13.))
+            .text_color(color(palette.muted))
+            .hover(|view| view.bg(color(palette.soft)))
+            .focus(|view| {
+                view.bg(color(palette.soft))
+                    .text_color(color(palette.accent))
+            })
+            .tooltip(move |window, cx| {
+                gpui_component::tooltip::Tooltip::new(title.clone()).build(window, cx)
+            })
+            .child(
+                div()
+                    .min_w_0()
+                    .when(wide, |view| view.flex_1().truncate())
+                    .child(glyph),
+            )
+            .when(wide && removal, |view| view.child("−"))
+            .on_key_down(cx.listener(move |this, event, window, cx| {
+                if chrome::activation_key(event) {
+                    cx.stop_propagation();
+                    this.apply_visual_structure(keyboard_edit.clone(), window, cx);
+                }
+            }))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.apply_visual_structure(edit.clone(), window, cx);
+            }))
+    }
+
     fn source_module_add(
         &self,
         id: &str,
@@ -623,60 +720,45 @@ impl ResumeOne {
         count: usize,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let id = id.to_owned();
-        let selector = format!("source-add-module-{id}");
-        div()
-            .id(gpui::SharedString::from(selector.clone()))
-            .debug_selector(move || selector.clone())
-            .cursor_pointer()
-            .w(px(25.))
-            .h(px(32.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_size(px(15.0))
-            .text_color(color(self.active_style().colors.accent))
-            .child("+")
-            .on_click(cx.listener(move |this, _, window, cx| {
-                cx.stop_propagation();
-                let edit = if present {
-                    StructureEdit::InsertItem {
-                        id: id.clone(),
-                        index: count,
-                    }
-                } else {
-                    StructureEdit::InsertSection {
-                        id: id.clone(),
-                        before: this.insertion_before.clone().flatten(),
-                    }
-                };
-                this.apply_visual_structure(edit, window, cx);
-            }))
+        let edit = if present {
+            StructureEdit::InsertItem {
+                id: id.into(),
+                index: count,
+            }
+        } else {
+            StructureEdit::InsertSection {
+                id: id.into(),
+                before: self.insertion_before.clone().flatten(),
+            }
+        };
+        let title = format!(
+            "{} · {}",
+            if present {
+                tr("新增条目")
+            } else {
+                tr("新增模块")
+            },
+            label(id)
+        );
+        self.structure_control(
+            format!("source-add-module-{id}"),
+            title,
+            "+".into(),
+            edit,
+            false,
+            cx,
+        )
     }
 
     fn source_module_remove(&self, id: &str, cx: &mut Context<Self>) -> impl IntoElement {
-        let id = id.to_owned();
-        let selector = format!("source-remove-module-{id}");
-        div()
-            .id(gpui::SharedString::from(selector.clone()))
-            .debug_selector(move || selector.clone())
-            .cursor_pointer()
-            .w(px(25.))
-            .h(px(32.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_size(px(15.0))
-            .text_color(color(self.active_style().colors.seal))
-            .child("−")
-            .on_click(cx.listener(move |this, _, window, cx| {
-                cx.stop_propagation();
-                this.apply_visual_structure(
-                    StructureEdit::RemoveSection { id: id.clone() },
-                    window,
-                    cx,
-                );
-            }))
+        self.structure_control(
+            format!("source-remove-module-{id}"),
+            format!("{} · {}", tr("删除模块"), label(id)),
+            "−".into(),
+            StructureEdit::RemoveSection { id: id.into() },
+            false,
+            cx,
+        )
     }
 
     fn source_item_insert(
@@ -685,29 +767,17 @@ impl ResumeOne {
         index: usize,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let id = id.to_owned();
-        let selector = format!("source-add-item-{id}-{index}");
-        div()
-            .id(gpui::SharedString::from(selector.clone()))
-            .debug_selector(move || selector.clone())
-            .ml_4()
-            .px_2()
-            .py_1()
-            .min_h(px(32.))
-            .cursor_pointer()
-            .text_size(px(12.0))
-            .text_color(color(self.active_style().colors.accent))
-            .child(tr("+ 在此插入条目"))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.apply_visual_structure(
-                    StructureEdit::InsertItem {
-                        id: id.clone(),
-                        index,
-                    },
-                    window,
-                    cx,
-                );
-            }))
+        self.structure_control(
+            format!("source-add-item-{id}-{index}"),
+            format!("{} · {}", tr("新增条目"), label(id)),
+            tr("+ 在此插入条目").into(),
+            StructureEdit::InsertItem {
+                id: id.into(),
+                index,
+            },
+            true,
+            cx,
+        )
     }
 
     fn source_item_remove(
@@ -717,42 +787,22 @@ impl ResumeOne {
         heading: &str,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let id = id.to_owned();
-        let selector = format!("source-remove-item-{id}-{index}");
-        let title = if heading.is_empty() {
-            if i18n::is_english() {
-                format!("Item {}", index + 1)
-            } else {
-                format!("条目 {}", index + 1)
-            }
+        let name = if heading.is_empty() {
+            format!("{} {}", tr("条目"), index + 1)
         } else {
-            heading.to_owned()
+            heading.into()
         };
-        div()
-            .id(gpui::SharedString::from(selector.clone()))
-            .debug_selector(move || selector.clone())
-            .ml_4()
-            .px_2()
-            .py_1()
-            .min_h(px(32.))
-            .rounded_sm()
-            .flex()
-            .justify_between()
-            .text_size(px(12.0))
-            .text_color(color(chrome::Palette::new(&self.active_style()).muted))
-            .child(div().min_w_0().truncate().child(title))
-            .child("−")
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.apply_visual_structure(
-                    StructureEdit::RemoveItem {
-                        id: id.clone(),
-                        index,
-                    },
-                    window,
-                    cx,
-                );
-            }))
+        self.structure_control(
+            format!("source-remove-item-{id}-{index}"),
+            format!("{} · {name}", tr("删除条目")),
+            format!("{name}  −"),
+            StructureEdit::RemoveItem {
+                id: id.into(),
+                index,
+            },
+            true,
+            cx,
+        )
     }
 
     fn preview_surface(&self, show_original: bool, cx: &mut Context<Self>) -> impl IntoElement {
@@ -769,47 +819,178 @@ impl ResumeOne {
             .track_scroll(&self.preview_scroll)
             .on_scroll_wheel(cx.listener(|this, _, _, cx| this.preview_scrolled(cx)))
             .bg(color(self.shell_style().colors.canvas))
-            .when(!self.recovery_pending && !self.structure_enabled() && self.model.preview_ready
-                && !self.can_fix_issues_in_inline_form(), |view| {
-        let p = chrome::Palette::new(&style);
-                view.child(div().id("stale-preview").debug_selector(|| "stale-preview".into())
-                    .mx_4().mt_3().px_4().py_2().rounded_md()
-                    .bg(color(p.panel)).text_size(px(12.)).text_color(color(p.ink))
-                    .child(tr("JSON 尚有错误 · 当前显示上次有效内容，只读。请按 ⌘/ 或 Ctrl+/ 返回修复。")))
-            })
+            .when(
+                !self.recovery_pending
+                    && !self.structure_enabled()
+                    && self.model.preview_ready
+                    && !self.can_fix_issues_in_inline_form(),
+                |view| {
+                    let p = chrome::Palette::new(&style);
+                    view.child(
+                        div()
+                            .id("stale-preview")
+                            .debug_selector(|| "stale-preview".into())
+                            .mx_4()
+                            .mt_3()
+                            .px_4()
+                            .py_2()
+                            .rounded_md()
+                            .bg(color(p.panel))
+                            .text_size(px(12.))
+                            .text_color(color(p.ink))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(tr("显示上次有效内容 · 只读"))
+                            .child(
+                                div()
+                                    .id("locate-preview-issue")
+                                    .debug_selector(|| "locate-preview-issue".into())
+                                    .tab_index(0)
+                                    .cursor_pointer()
+                                    .h(px(32.))
+                                    .px_2()
+                                    .flex()
+                                    .items_center()
+                                    .rounded(px(6.))
+                                    .focus(|view| view.bg(color(p.soft)))
+                                    .hover(|view| view.bg(color(p.soft)))
+                                    .child(tr("定位错误"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.reveal_source_issue(window, cx)
+                                    }))
+                                    .on_key_down(cx.listener(|this, event, window, cx| {
+                                        if chrome::activation_key(event) {
+                                            cx.stop_propagation();
+                                            this.reveal_source_issue(window, cx);
+                                        }
+                                    })),
+                            ),
+                    )
+                },
+            )
             .when(original, |view| {
-                view.child(div().flex_1().min_h_0().w_full().child(self.original_surface(show_original, cx)))
+                view.child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .child(self.original_surface(show_original, cx)),
+                )
             })
-            .when(!original, |preview| preview.child(
-                div()
-                    .w_full()
-                    .min_w(px(style.page.width_mm * 3.0 * self.preview_scale + 44.0))
-                    .pt(px(24.))
-                    .pb(px(58.))
-                    .flex()
-                    .justify_center()
-                    .when(self.model.preview_ready, |view| {
-                        view.child(self.resume_pages(theme, self.theme_editor.is_none(), cx))
-                    })
-                    .when(!self.model.preview_ready, |view| {
-                        view.child(
-                            div()
-                                .w(px(style.page.width_mm * 3.0))
-                                .min_h(px(style.page.height_mm * 3.0))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .bg(color(style.colors.paper))
-                                .shadow_lg()
-                                .text_size(px(14.0))
-                                .text_color(color(style.colors.muted))
-                                .child(tr("简历尚未通过校验，请切换到 JSON 编辑修复。")),
-                        )
-                    }),
-            ))
+            .when(!original, |preview| {
+                preview.child(
+                    div()
+                        .w_full()
+                        .min_w(px(style.page.width_mm * 3.0 * self.preview_scale + 44.0))
+                        .pt(px(24.))
+                        .pb(px(58.))
+                        .flex()
+                        .justify_center()
+                        .when(self.model.preview_ready, |view| {
+                            view.child(self.resume_pages(theme, self.theme_editor.is_none(), cx))
+                        })
+                        .when(!self.model.preview_ready, |view| {
+                            view.child(
+                                div()
+                                    .w(px(style.page.width_mm * 3.0))
+                                    .min_h(px(style.page.height_mm * 3.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .bg(color(style.colors.paper))
+                                    .shadow_lg()
+                                    .text_size(px(14.0))
+                                    .text_color(color(style.colors.muted))
+                                    .child(tr("简历尚未通过校验，请切换到 JSON 编辑修复。")),
+                            )
+                        }),
+                )
+            })
     }
 
-    fn module_sidebar(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn activate_module_row(
+        &mut self,
+        row_id: String,
+        present: bool,
+        source_mode: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.structure_enabled() {
+            return;
+        }
+        // Source-mode rows expand their item tools in place;
+        // keep that drawer open so these tools remain usable.
+        if !source_mode || !present {
+            self.drawer = None;
+        }
+        if source_mode {
+            if present {
+                if self.insertion_before.is_some() {
+                    return;
+                }
+                self.selected_module = None;
+                if self.source_mode {
+                    self.jump_to_source(&row_id, None, window, cx);
+                } else {
+                    self.jump_to_preview(&row_id, None);
+                }
+                cx.notify();
+            } else if let Some(before) = self.insertion_before.clone() {
+                self.apply_visual_structure(
+                    StructureEdit::InsertSection {
+                        id: row_id.clone(),
+                        before,
+                    },
+                    window,
+                    cx,
+                );
+            } else {
+                self.selected_module = (self.selected_module.as_deref() != Some(row_id.as_str()))
+                    .then(|| row_id.clone());
+                self.selected_item_module = None;
+                window.focus(&self.focus);
+                cx.notify();
+            }
+            return;
+        }
+        if self.model.document.value.get(&row_id).is_some() {
+            if self.insertion_before.is_some() {
+                return;
+            }
+            self.clear_inline();
+            self.hovered_theme = None;
+            self.jump_to_preview(&row_id, None);
+            self.selected_item_module = None;
+            self.selected_module = None;
+            self.insertion_before = None;
+            window.focus(&self.focus);
+            cx.notify();
+            return;
+        }
+        if let Some(before) = self.insertion_before.clone() {
+            self.apply_visual_structure(
+                StructureEdit::InsertSection {
+                    id: row_id.clone(),
+                    before,
+                },
+                window,
+                cx,
+            );
+        } else {
+            self.clear_inline();
+            self.hovered_theme = None;
+            self.selected_module =
+                (self.selected_module.as_deref() != Some(&row_id)).then_some(row_id.clone());
+            self.selected_item_module = None;
+            window.focus(&self.focus);
+            cx.notify();
+        }
+    }
+
+    fn module_sidebar(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let palette = chrome::Palette::new(self.shell_style());
         let inspector = self
             .theme_editor
@@ -842,6 +1023,7 @@ impl ResumeOne {
         let sidebar_tools = self.source_mode || original;
         let mut list = div()
             .id("module-list")
+            .track_scroll(&self.module_scroll)
             .flex()
             .flex_col()
             .px(px(17.))
@@ -894,10 +1076,19 @@ impl ResumeOne {
             let icon_id = *id;
             let id = (*id).to_owned();
             let selector = format!("module-{id}");
+            let row_focus = self.theme_row_focus(&format!("module:{id}"), cx);
+            let controls_visible = row_focus.contains_focused(window, cx);
+            let row_group = gpui::SharedString::from(format!("module-row-{id}"));
             let selected = self.selected_module.as_deref() == Some(id.as_str())
                 || self.selected_item_module.as_deref() == Some(id.as_str());
             let dimmed = self.spotlight_dimmed.contains(&id.as_str());
-            let mut controls = div().flex().flex_none().items_center().gap(px(3.));
+            let mut controls = div().flex().flex_none().items_center().gap(px(4.));
+            let mut actions = div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .when(!controls_visible, |view| view.invisible())
+                .group_hover(row_group.clone(), |view| view.visible());
             if present {
                 controls = controls.child(
                     div()
@@ -908,24 +1099,32 @@ impl ResumeOne {
             }
             if sidebar_tools && enabled {
                 if id != "basics" || !present {
-                    controls = controls.child(self.source_module_add(&id, present, count, cx));
+                    actions = actions.child(self.source_module_add(&id, present, count, cx));
                 }
                 if present {
-                    controls = controls.child(self.source_module_remove(&id, cx));
+                    actions = actions.child(self.source_module_remove(&id, cx));
                 }
             } else if !present && enabled {
-                controls = controls.child(div().text_size(px(17.0)).text_color(accent).child("+"));
+                actions = actions.child(div().text_size(px(17.0)).text_color(accent).child("+"));
             }
             if present && id != "basics" && enabled {
                 let expanded = self.selected_item_module.as_deref() == Some(id.as_str());
                 let section = id.clone();
                 let keyboard_section = section.clone();
-                controls = controls.child(
+                actions = actions.child(
                     div()
                         .id(gpui::SharedString::from(format!("expand-module-{id}")))
                         .debug_selector({
                             let section = section.clone();
                             move || format!("expand-module-{section}")
+                        })
+                        .tooltip(move |window, cx| {
+                            gpui_component::tooltip::Tooltip::new(if expanded {
+                                tr("收起条目")
+                            } else {
+                                tr("展开条目")
+                            })
+                            .build(window, cx)
                         })
                         .tab_index(0)
                         .tab_stop(true)
@@ -953,11 +1152,16 @@ impl ResumeOne {
                         })),
                 );
             }
+            controls = controls.child(actions);
             let source_mode = sidebar_tools;
             let row_id = id.clone();
+            let keyboard_row_id = id.clone();
             list = list.child(
                 div()
                     .id(gpui::SharedString::from(selector.clone()))
+                    .group(row_group)
+                    .track_focus(&row_focus.clone().tab_index(0).tab_stop(true))
+                    .focus(|view| view.bg(color(palette.soft)))
                     .debug_selector(move || selector.clone())
                     .flex()
                     .min_h(px(44.))
@@ -966,8 +1170,7 @@ impl ResumeOne {
                     .items_center()
                     .justify_between()
                     .px(px(4.))
-                    .border_t_1()
-                    .border_color(color(palette.line))
+                    .rounded(px(6.))
                     .opacity(if dimmed {
                         1.0 - 0.76 * self.spotlight_progress
                     } else {
@@ -982,79 +1185,20 @@ impl ResumeOne {
                     .child(chrome::icon(icon_id, palette.accent))
                     .child(div().flex_1().min_w_0().truncate().child(label(icon_id)))
                     .child(controls)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if !this.structure_enabled() {
-                            return;
-                        }
-                        // Source-mode rows expand their item tools in place;
-                        // keep that drawer open so these tools remain usable.
-                        if !source_mode || !present {
-                            this.drawer = None;
-                        }
-                        if source_mode {
-                            if present {
-                                if this.insertion_before.is_some() {
-                                    return;
-                                }
-                                this.selected_module = None;
-                                if this.source_mode {
-                                    this.jump_to_source(&row_id, None, window, cx);
-                                } else {
-                                    this.jump_to_preview(&row_id, None);
-                                }
-                                cx.notify();
-                            } else if let Some(before) = this.insertion_before.clone() {
-                                this.apply_visual_structure(
-                                    StructureEdit::InsertSection {
-                                        id: row_id.clone(),
-                                        before,
-                                    },
-                                    window,
-                                    cx,
-                                );
-                            } else {
-                                this.selected_module = (this.selected_module.as_deref()
-                                    != Some(row_id.as_str()))
-                                .then(|| row_id.clone());
-                                this.selected_item_module = None;
-                                window.focus(&this.focus);
-                                cx.notify();
-                            }
-                            return;
-                        }
-                        if this.model.document.value.get(&row_id).is_some() {
-                            if this.insertion_before.is_some() {
-                                return;
-                            }
-                            this.clear_inline();
-                            this.hovered_theme = None;
-                            this.jump_to_preview(&row_id, None);
-                            this.selected_item_module = None;
-                            this.selected_module = None;
-                            this.insertion_before = None;
-                            window.focus(&this.focus);
-                            cx.notify();
-                            return;
-                        }
-                        if let Some(before) = this.insertion_before.clone() {
-                            this.apply_visual_structure(
-                                StructureEdit::InsertSection {
-                                    id: row_id.clone(),
-                                    before,
-                                },
+                    .on_key_down(cx.listener(move |this, event, window, cx| {
+                        if chrome::activation_key(event) {
+                            this.activate_module_row(
+                                keyboard_row_id.clone(),
+                                present,
+                                source_mode,
                                 window,
                                 cx,
                             );
-                        } else {
-                            this.clear_inline();
-                            this.hovered_theme = None;
-                            this.selected_module = (this.selected_module.as_deref()
-                                != Some(&row_id))
-                            .then_some(row_id.clone());
-                            this.selected_item_module = None;
-                            window.focus(&this.focus);
-                            cx.notify();
+                            cx.stop_propagation();
                         }
+                    }))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.activate_module_row(row_id.clone(), present, source_mode, window, cx);
                     })),
             );
             if sidebar_tools
@@ -1091,7 +1235,7 @@ impl ResumeOne {
             .bg(color(palette.panel))
             .child(
                 div()
-                    .h(px(63.))
+                    .h(px(56.))
                     .flex_none()
                     .px(px(18.))
                     .flex()
@@ -1100,8 +1244,8 @@ impl ResumeOne {
                     .gap_2()
                     .child(
                         div()
-                            .font_family(chrome::SERIF)
-                            .text_size(px(18.))
+                            .font_family(chrome::SANS)
+                            .text_size(px(14.))
                             .text_color(color(palette.ink))
                             .child(tr("模块")),
                     )
@@ -1256,6 +1400,7 @@ impl Render for ResumeOne {
         }
         self.advance_inline_motion(window, cx);
         self.request_original_preview(window, cx);
+        self.sync_original_edit_palette();
         let shell_target = self.active_style().colors;
         if self
             .shell
@@ -1522,13 +1667,13 @@ impl Render for ResumeOne {
                                     (self.layout.modules_docked()
                                         || inspector_open
                                         || !modules_done)
-                                        .then(|| self.module_sidebar(cx)),
+                                        .then(|| self.module_sidebar(window, cx)),
                                 ),
                         )
                     }),
             )
             .when(self.drawer.is_some(), |view| {
-                view.child(self.drawer_overlay(cx))
+                view.child(self.drawer_overlay(window, cx))
             })
             .when(self.files.open, |view| view.child(self.file_switcher(cx)))
             .when(self.export_menu_open, |view| {
@@ -1995,6 +2140,9 @@ mod tests {
         });
         assert_eq!(sidebar, cx.debug_bounds("module-panel").unwrap());
         cx.update(|window, _| window.refresh());
+        let row = cx.debug_bounds("module-skills").unwrap();
+        cx.simulate_mouse_move(row.center(), None, Modifiers::none());
+        cx.update(|window, _| window.refresh());
         let expand = cx.debug_bounds("expand-module-skills").unwrap();
         cx.simulate_click(expand.center(), Modifiers::none());
         cx.update(|window, _| window.refresh());
@@ -2042,6 +2190,9 @@ mod tests {
             window.refresh();
         });
         let right = cx.debug_bounds("module-panel").unwrap();
+        let row = cx.debug_bounds("module-skills").unwrap();
+        cx.simulate_mouse_move(row.center(), None, Modifiers::none());
+        cx.update(|window, _| window.refresh());
         let add = cx.debug_bounds("source-add-module-skills").unwrap();
         cx.simulate_click(
             point(

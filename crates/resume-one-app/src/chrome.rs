@@ -1,8 +1,7 @@
 //! Desktop visual tokens taken from the approved v3 workspace, not print tokens.
 use crate::i18n::tr;
 use gpui::{
-    Context, FontWeight, IntoElement, MouseButton, PathBuilder, Window, canvas, div, point,
-    prelude::*, px,
+    Context, FontWeight, IntoElement, MouseButton, PathBuilder, canvas, div, point, prelude::*, px,
 };
 use resume_one_core::theme_style::{Colors, Rgb, ThemeStyle};
 use std::time::{Duration, Instant};
@@ -292,130 +291,6 @@ pub fn icon(kind: &'static str, ink: Rgb) -> impl IntoElement {
 }
 
 impl ResumeOne {
-    fn view_switch(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        use gpui_component::tooltip::Tooltip;
-        let shortcut = if cfg!(target_os = "macos") {
-            "⌘/"
-        } else {
-            "Ctrl+/"
-        };
-        let mut switch = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_1()
-            .p_1()
-            .rounded(px(6.))
-            .border_1()
-            .border_color(color(palette.line));
-        for (source, id, title) in [
-            (false, "view-paper", tr("纸面")),
-            (true, "view-json", "JSON"),
-        ] {
-            let selected = self.source_mode == source;
-            switch = switch.child(
-                div()
-                    .id(id)
-                    .debug_selector(move || id.into())
-                    .tab_index(0)
-                    .tab_stop(true)
-                    .h(px(24.))
-                    .px_2()
-                    .flex()
-                    .items_center()
-                    .rounded(px(4.))
-                    .text_size(px(12.))
-                    .text_color(color(palette.ink))
-                    .when(selected, |button| {
-                        button
-                            .bg(color(palette.soft))
-                            .font_weight(FontWeight::SEMIBOLD)
-                    })
-                    .when(!selected, |button| {
-                        button
-                            .cursor_pointer()
-                            .hover(|button| button.bg(color(palette.soft)))
-                    })
-                    .focus(|button| button.bg(color(palette.line)))
-                    .tooltip(move |window, cx| {
-                        Tooltip::new(format!("{title} · {shortcut}")).build(window, cx)
-                    })
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if this.source_mode != source {
-                            this.toggle_source(&crate::editor_ui::ToggleSource, window, cx);
-                        }
-                    }))
-                    .on_key_down(cx.listener(move |this, event, window, cx| {
-                        if activation_key(event) && this.source_mode != source {
-                            cx.stop_propagation();
-                            this.toggle_source(&crate::editor_ui::ToggleSource, window, cx);
-                        }
-                    }))
-                    .child(title),
-            );
-        }
-        switch
-    }
-
-    fn json_tools(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        use gpui_component::tooltip::Tooltip;
-        let find_key = if cfg!(target_os = "macos") {
-            "⌘F"
-        } else {
-            "Ctrl+F"
-        };
-        let format_key = if cfg!(target_os = "macos") {
-            "⌥⇧F"
-        } else {
-            "Alt+Shift+F"
-        };
-        let mut tools = div().flex().flex_none().items_center().gap_1();
-        for (id, glyph, title, key) in [
-            ("find-json", "find", tr("查找 JSON…"), find_key),
-            ("format-json", "format", tr("格式化 JSON"), format_key),
-        ] {
-            tools = tools.child(
-                div()
-                    .id(id)
-                    .debug_selector(move || id.into())
-                    .tab_index(0)
-                    .tab_stop(true)
-                    .size(px(26.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(4.))
-                    .cursor_pointer()
-                    .hover(|button| button.bg(color(palette.soft)))
-                    .focus(|button| button.bg(color(palette.soft)))
-                    .tooltip(move |window, cx| {
-                        Tooltip::new(format!("{title} · {key}")).build(window, cx)
-                    })
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(
-                        cx.listener(move |this, _, window, cx| this.run_json_tool(id, window, cx)),
-                    )
-                    .on_key_down(cx.listener(move |this, event, window, cx| {
-                        if activation_key(event) {
-                            cx.stop_propagation();
-                            this.run_json_tool(id, window, cx);
-                        }
-                    }))
-                    .child(icon(glyph, palette.ink)),
-            );
-        }
-        tools
-    }
-
-    fn run_json_tool(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if id == "find-json" {
-            self.search_json(&crate::editor_ui::SearchJson, window, cx);
-        } else {
-            self.format_json(&crate::editor_ui::FormatJson, window, cx);
-        }
-    }
-
     pub(super) fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let style = self.shell_style();
         let p = Palette::new(style);
@@ -484,8 +359,8 @@ impl ResumeOne {
                     .gap(px(9.))
                     .child(
                         div()
-                            .size(px(28.))
-                            .rounded(px(3.))
+                            .size(px(24.))
+                            .rounded(px(4.))
                             .bg(color(style.colors.seal))
                             .flex()
                             .items_center()
@@ -500,17 +375,8 @@ impl ResumeOne {
                             div()
                                 .font_family(SERIF)
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(px(18.))
-                                .text_color(color(p.accent))
-                                .child("Resume One"),
-                        )
-                    })
-                    .when(!compact, |brand| {
-                        brand.child(
-                            div()
-                                .font_family(SERIF)
-                                .text_size(px(15.))
-                                .text_color(color(p.accent))
+                                .text_size(px(16.))
+                                .text_color(color(p.ink))
                                 .child("简里"),
                         )
                     }),
@@ -570,10 +436,6 @@ impl ResumeOne {
             .when(!self.layout.modules_docked(), |v| {
                 v.child(self.drawer_button(crate::workspace_ui::Drawer::Modules, cx))
             })
-            .child(self.view_switch(p, cx))
-            .when(self.source_mode && !self.recovery_pending, |toolbar| {
-                toolbar.child(self.json_tools(p, cx))
-            })
             .child(
                 div()
                     .id("open-menu")
@@ -587,7 +449,7 @@ impl ResumeOne {
                         }
                     }))
                     .debug_selector(|| "open-menu".into())
-                    .h(px(36.))
+                    .h(px(32.))
                     .px_3()
                     .flex_none()
                     .flex()
@@ -632,7 +494,7 @@ impl ResumeOne {
                         }
                     }))
                     .debug_selector(|| "export-menu".into())
-                    .h(px(36.))
+                    .h(px(32.))
                     .px_3()
                     .flex_none()
                     .flex()

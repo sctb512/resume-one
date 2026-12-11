@@ -390,5 +390,16 @@
   "请输入完整链接，例如 https://example.com": "Enter a complete URL, for example https://example.com.",
   "请输入有效的邮箱地址，例如 name@example.com": "Enter an email address, for example name@example.com.",
   "请输入两位国家或地区代码，例如 CN": "Enter a two-letter country or region code, for example CN.",
-  "请检查此字段的格式": "Check this field’s format."
+  "请检查此字段的格式": "Check this field’s format.",
+  "返回内容": "Back to content",
+  "新增条目": "Add item",
+  "新增模块": "Add section",
+  "删除条目": "Remove item",
+  "删除模块": "Remove section",
+  "条目": "Item",
+  "请修正标记的字段": "Review the highlighted fields",
+  "显示上次有效内容 · 只读": "Last valid preview · Read-only",
+  "定位错误": "Go to error",
+  "展开条目": "Expand entries",
+  "收起条目": "Collapse entries"
 }

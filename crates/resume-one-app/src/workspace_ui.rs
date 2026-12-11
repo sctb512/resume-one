@@ -106,7 +106,7 @@ impl ResumeOne {
                 }
             }))
             .debug_selector(move || id.into())
-            .h(px(36.))
+            .h(px(32.))
             .px(px(10.))
             .flex_none()
             .flex()
@@ -125,7 +125,11 @@ impl ResumeOne {
             .child(title)
     }
 
-    pub(super) fn drawer_overlay(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn drawer_overlay(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let drawer = self.drawer.expect("open drawer");
         let colors = self.shell_style().colors;
         let reduce_motion = self.reduce_motion;
@@ -176,7 +180,7 @@ impl ResumeOne {
                         v.child(self.theme_sidebar(chrome::THEME_WIDTH, cx))
                     })
                     .when(drawer == Drawer::Modules, |v| {
-                        v.child(self.module_sidebar(cx))
+                        v.child(self.module_sidebar(window, cx))
                     })
                     .with_animation(
                         if drawer == Drawer::Themes {

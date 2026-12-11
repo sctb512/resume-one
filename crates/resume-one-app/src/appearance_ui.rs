@@ -529,7 +529,7 @@ impl AppearanceEditor {
             )
             .child(
                 div()
-                    .h(px(63.))
+                    .h(px(56.))
                     .flex_none()
                     .px(px(18.))
                     .flex()
@@ -537,8 +537,8 @@ impl AppearanceEditor {
                     .justify_between()
                     .child(
                         div()
-                            .font_family(chrome::SERIF)
-                            .text_size(px(18.))
+                            .font_family(chrome::SANS)
+                            .text_size(px(14.))
                             .child(if heading {
                                 tr("标题字体")
                             } else {
@@ -950,7 +950,7 @@ impl Render for AppearanceEditor {
             }))
             .child(
                 div()
-                    .h(px(63.))
+                    .h(px(56.))
                     .flex_none()
                     .flex()
                     .items_center()
@@ -958,8 +958,8 @@ impl Render for AppearanceEditor {
                     .px(px(18.))
                     .child(
                         div()
-                            .font_family(chrome::SERIF)
-                            .text_size(px(18.))
+                            .font_family(chrome::SANS)
+                            .text_size(px(14.))
                             .child(tr("外观")),
                     )
                     .child(
@@ -979,7 +979,7 @@ impl Render for AppearanceEditor {
                             .focus(|view| view.bg(color(p.soft)))
                             .text_size(px(12.))
                             .text_color(color(p.accent))
-                            .child(tr("完成"))
+                            .child(tr("返回内容"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 if let Some(owner) = this.owner.upgrade() {
                                     owner.update(cx, |app, cx| app.finish_appearance(window, cx));
@@ -1034,6 +1034,21 @@ impl Render for AppearanceEditor {
 }
 
 impl ResumeOne {
+    pub(super) fn capture_inspector_return(&mut self) {
+        self.inspector_return = Some((
+            self.selected_item_module.clone(),
+            self.module_scroll.offset(),
+        ));
+    }
+
+    pub(super) fn restore_inspector_return(&mut self) {
+        if let Some((module, offset)) = self.inspector_return.take() {
+            self.selected_item_module =
+                module.filter(|id| self.model.document.value.get(id).is_some());
+            self.module_scroll.set_offset(offset);
+        }
+    }
+
     pub(super) fn show_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.appearance_editor.is_some()
             || self.theme_manager_open
@@ -1041,6 +1056,7 @@ impl ResumeOne {
         {
             return;
         }
+        self.capture_inspector_return();
         self.close_inline(window, cx);
         self.clear_inline();
         self.cancel_insertion();
@@ -1072,6 +1088,7 @@ impl ResumeOne {
             self.editor_warning(tr("外观设置未保存"), &error, window, cx);
         }
         self.appearance_editor = None;
+        self.restore_inspector_return();
         self.focus_current(window, cx);
         cx.notify();
     }
@@ -1614,7 +1631,11 @@ mod tests {
         });
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
-        cx.simulate_keystrokes("ctrl-f");
+        cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+            "cmd-f"
+        } else {
+            "ctrl-f"
+        });
         cx.run_until_parked();
         cx.update(|_, cx| {
             let editor = owner.read(cx).editor.as_ref().unwrap();

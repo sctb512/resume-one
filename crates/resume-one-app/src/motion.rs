@@ -20,11 +20,6 @@ impl Visibility {
         self.started = None;
     }
 
-    #[cfg(test)]
-    pub fn target(&self) -> f32 {
-        self.target
-    }
-
     pub fn sample(&self, now: Instant) -> (f32, bool) {
         let Some(started) = self.started else {
             return (self.target, true);

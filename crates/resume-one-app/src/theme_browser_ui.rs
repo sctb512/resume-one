@@ -38,12 +38,28 @@ impl ResumeOne {
         if self.theme_search.is_some() || !cx.has_global::<gpui_component::Theme>() {
             return;
         }
+        cx.on_focus_out(&self.theme_list_focus, window, |this, _, _, cx| {
+            this.hovered_theme = None;
+            this.theme_hover_generation += 1;
+            this.theme_hover_candidate = None;
+            this.online.clear_hover();
+            cx.notify();
+        })
+        .detach();
+        cx.on_focus_out(&self.theme_source_focus, window, |this, _, _, cx| {
+            if this.online.sources_open {
+                this.online.sources_open = false;
+                cx.notify();
+            }
+        })
+        .detach();
         let search = cx.new(|cx| {
             InputState::new(window, cx).validate(|value, _| !value.contains(['\r', '\n']))
         });
         cx.subscribe_in(&search, window, |this, input, event, window, cx| {
             if matches!(event, InputEvent::Change) {
                 this.theme_query = input.read(cx).value().trim().to_lowercase();
+                this.theme_keyboard_index = 0;
                 this.theme_scroll.set_offset(gpui::point(px(0.), px(0.)));
                 this.hovered_theme = None;
                 this.theme_hover_generation += 1;
@@ -55,6 +71,148 @@ impl ResumeOne {
         })
         .detach();
         self.theme_search = Some(search);
+    }
+
+    pub(super) fn theme_row_focus(
+        &self,
+        identity: &str,
+        cx: &mut Context<Self>,
+    ) -> gpui::FocusHandle {
+        self.theme_focus_handles
+            .borrow_mut()
+            .entry(identity.to_owned())
+            .or_insert_with(|| cx.focus_handle())
+            .clone()
+    }
+
+    /// A single tab stop per theme list. Arrow keys preview; Enter/Space commits.
+    /// Focus is stable across renders and search results, and never saves a hover.
+    pub(super) fn theme_list_key(
+        &mut self,
+        row: usize,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = event.keystroke.key.as_str();
+        if event.keystroke.modifiers.modified() {
+            return;
+        }
+        let rows: Vec<(usize, String)> = if self.online.online {
+            self.online_results()
+                .iter()
+                .map(|(index, entry)| (*index, entry.id.clone()))
+                .collect()
+        } else {
+            self.local_theme_results()
+                .iter()
+                .map(|(index, theme)| (*index, theme.identity.clone()))
+                .collect()
+        };
+        if rows.is_empty() {
+            return;
+        }
+        let next = match key {
+            "up" => row.saturating_sub(1),
+            "down" => (row + 1).min(rows.len() - 1),
+            "home" => 0,
+            "end" => rows.len() - 1,
+            "enter" | "space" => {
+                let (index, id) = &rows[row.min(rows.len() - 1)];
+                if self.online.online {
+                    if let Some(theme) = self.online.apply(id) {
+                        self.apply_online_theme(theme, cx);
+                    }
+                    self.pump_online(window, cx);
+                } else {
+                    self.apply_theme_selection(self.model.themes[*index].clone());
+                }
+                window.focus(&self.focus);
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            "escape" => {
+                self.hovered_theme = None;
+                self.online.clear_hover();
+                self.theme_hover_generation += 1;
+                self.theme_hover_candidate = None;
+                window.focus(&self.focus);
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            _ => return,
+        };
+        self.theme_keyboard_index = next;
+        self.theme_scroll.scroll_to_item(next);
+        let (index, id) = &rows[next];
+        let identity = if self.online.online {
+            self.online.identity(id).unwrap_or_else(|| id.clone())
+        } else {
+            id.clone()
+        };
+        let focus = self.theme_focus_handles.borrow().get(&identity).cloned();
+        if let Some(focus) = focus {
+            window.focus(&focus);
+        }
+        self.theme_hover_generation += 1;
+        self.theme_hover_candidate = None;
+        if self.online.online {
+            self.online.hover(id, true);
+            self.pump_online(window, cx);
+        } else {
+            self.hovered_theme = Some(*index);
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn choose_theme_source(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.theme_keyboard_index = 0;
+        self.theme_hover_generation += 1;
+        self.theme_hover_candidate = None;
+        self.online.select_source(index);
+        self.theme_scroll.set_offset(gpui::point(px(0.), px(0.)));
+        self.pump_online(window, cx);
+        cx.notify();
+    }
+
+    fn theme_source_key(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.keystroke.modifiers.modified() || self.online.sources.is_empty() {
+            return;
+        }
+        match event.keystroke.key.as_str() {
+            "escape" if self.online.sources_open => self.online.sources_open = false,
+            "enter" | "space" if self.online.sources_open => {
+                self.choose_theme_source(self.theme_source_highlight, window, cx)
+            }
+            "enter" | "space" => {
+                self.theme_source_highlight = self.online.source_index;
+                self.online.sources_open = true;
+            }
+            "down" | "up" => {
+                if !self.online.sources_open {
+                    self.theme_source_highlight = self.online.source_index;
+                    self.online.sources_open = true;
+                } else if event.keystroke.key == "down" {
+                    self.theme_source_highlight =
+                        (self.theme_source_highlight + 1).min(self.online.sources.len() - 1);
+                } else {
+                    self.theme_source_highlight = self.theme_source_highlight.saturating_sub(1);
+                }
+            }
+            _ => return,
+        }
+        self.theme_source_scroll
+            .scroll_to_item(self.theme_source_highlight);
+        cx.stop_propagation();
+        cx.notify();
     }
 
     pub(super) fn theme_matches(&self, labels: &[&str]) -> bool {
@@ -413,6 +571,30 @@ impl ResumeOne {
                 div()
                     .id(selector)
                     .debug_selector(move || selector.into())
+                    .tab_index(0)
+                    .focus(|row| row.bg(color(p.soft)))
+                    .on_key_down(cx.listener(
+                        move |this, event: &gpui::KeyDownEvent, window, cx| {
+                            let key = event.keystroke.key.as_str();
+                            if crate::chrome::activation_key(event)
+                                || matches!(key, "left" | "right")
+                            {
+                                this.theme_keyboard_index = 0;
+                                this.browse_online(
+                                    if key == "left" {
+                                        false
+                                    } else if key == "right" {
+                                        true
+                                    } else {
+                                        online
+                                    },
+                                    window,
+                                    cx,
+                                );
+                                cx.stop_propagation();
+                            }
+                        },
+                    ))
                     .cursor_pointer()
                     .flex_1()
                     .flex()
@@ -448,6 +630,11 @@ impl ResumeOne {
                 div()
                     .id("theme-source-picker")
                     .debug_selector(|| "theme-source-picker".into())
+                    .track_focus(&self.theme_source_focus)
+                    .tab_index(0)
+                    .focus(|row| row.bg(color(p.soft)))
+                    .min_h(px(32.))
+                    .on_key_down(cx.listener(Self::theme_source_key))
                     .px_2()
                     .py_1()
                     .text_size(px(12.))
@@ -459,7 +646,9 @@ impl ResumeOne {
                     .gap_1()
                     .child(div().flex_1().min_w_0().truncate().child(title))
                     .child("▾")
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        window.focus(&this.theme_source_focus);
+                        this.theme_source_highlight = this.online.source_index;
                         this.online.sources_open = !this.online.sources_open;
                         cx.notify();
                     })),
@@ -467,6 +656,7 @@ impl ResumeOne {
             if self.online.sources_open {
                 let mut sources = div()
                     .id("theme-sources-menu")
+                    .track_scroll(&self.theme_source_scroll)
                     .max_h(px(144.))
                     .overflow_y_scroll()
                     .flex()
@@ -483,13 +673,13 @@ impl ResumeOne {
                             .rounded_md()
                             .truncate()
                             .cursor_pointer()
+                            .when(index == self.theme_source_highlight, |row| {
+                                row.bg(color(p.soft))
+                            })
                             .hover(|row| row.bg(color(style.colors.paper)))
                             .child(crate::i18n::source_name(source).to_owned())
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                this.online.select_source(index);
-                                this.theme_scroll.set_offset(gpui::point(px(0.), px(0.)));
-                                this.pump_online(window, cx);
-                                cx.notify();
+                                this.choose_theme_source(index, window, cx);
                             })),
                     );
                 }
@@ -538,6 +728,8 @@ impl ResumeOne {
         let p = crate::chrome::Palette::new(style);
         let mut list = div()
             .id("theme-list")
+            .track_focus(&self.theme_list_focus)
+            .tab_stop(false)
             .flex()
             .flex_col()
             .px_2()
@@ -575,7 +767,7 @@ impl ResumeOne {
             if results.is_empty() {
                 list = list.child(self.theme_list_status(tr("没有匹配的主题")));
             }
-            for (index, entry) in results {
+            for (row_index, (index, entry)) in results.into_iter().enumerate() {
                 let identity = self
                     .online
                     .identity(&entry.id)
@@ -591,8 +783,23 @@ impl ResumeOne {
                     .as_ref()
                     .filter(|theme| theme.original.is_none())
                     .map_or("", |theme| layout_label(&theme.style));
+                let row_focus = self.theme_row_focus(&identity, cx);
+                let full_name = entry.name.clone();
                 let row = div()
                     .id(("theme", index))
+                    .track_focus(
+                        &row_focus
+                            .clone()
+                            .tab_index(0)
+                            .tab_stop(row_index == self.theme_keyboard_index),
+                    )
+                    .focus(|row| row.border_color(color(p.accent)))
+                    .tooltip(move |window, cx| {
+                        gpui_component::tooltip::Tooltip::new(full_name.clone()).build(window, cx)
+                    })
+                    .on_key_down(cx.listener(move |this, event, window, cx| {
+                        this.theme_list_key(row_index, event, window, cx)
+                    }))
                     .debug_selector(move || format!("theme-{index}"))
                     .flex()
                     .flex_none()
@@ -602,8 +809,9 @@ impl ResumeOne {
                     .gap_3()
                     .px(px(9.))
                     .py(px(10.))
-                    .border_b_1()
-                    .border_color(color(p.line))
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .rounded(px(6.))
                     .cursor_pointer()
                     .when(selected, |row| row.bg(color(p.soft)))
                     .when(!selected, |row| {
@@ -631,8 +839,8 @@ impl ResumeOne {
                             .gap(px(7.))
                             .child(
                                 div()
-                                    .font_family(crate::chrome::SERIF)
-                                    .text_size(px(15.))
+                                    .font_family(crate::chrome::SANS)
+                                    .text_size(px(13.))
                                     .text_color(color(if selected { p.accent } else { p.ink }))
                                     .line_clamp(2)
                                     .child(thumbnail_theme.as_ref().map_or_else(
